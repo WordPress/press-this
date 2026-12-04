@@ -37,7 +37,7 @@
   "devDependencies": {
     "@playwright/test": "^1.58.2",
     "@wordpress/env": "^11.5.0",
-    "@wordpress/scripts": "^36.1.0",
+    "@wordpress/scripts": "^37.3.0",
     "jsdom": "^26.1.0",
     "terser": "^5.44.1",
     "vite": "^8.3.4",
