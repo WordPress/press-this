@@ -207,6 +207,47 @@ class WP_Press_This_Plugin {
 			}
 		}
 
+		// Allow clearing terms: an explicitly submitted empty list stays in
+		// tax_input so wp_update_post() removes existing assignments.
+		// phpcs:disable WordPress.Security.NonceVerification.Missing -- Nonce verified above.
+		if ( isset( $_POST['tax_input'] ) && is_array( $_POST['tax_input'] ) ) { // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+			foreach ( (array) $_POST['tax_input'] as $tax => $terms ) {
+				$tax = sanitize_key( $tax );
+				if ( $tax && is_array( $terms ) && empty( $terms ) ) {
+					$tax_object = get_taxonomy( $tax );
+					if ( $tax_object && is_object_in_taxonomy( $post_type, $tax ) && current_user_can( $tax_object->cap->assign_terms ) ) {
+						if ( ! isset( $post_data['tax_input'] ) ) {
+							$post_data['tax_input'] = array();
+						}
+						$post_data['tax_input'][ $tax ] = array();
+					}
+				}
+			}
+		}
+
+		// Save custom post meta fields registered from PHP.
+		$meta_to_delete = array();
+		if ( isset( $_POST['meta'] ) && is_array( $_POST['meta'] ) && function_exists( 'press_this_get_editor_meta_fields' ) ) { // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+			$meta_fields = press_this_get_editor_meta_fields( $post_id );
+			foreach ( wp_unslash( $_POST['meta'] ) as $meta_key => $meta_value ) { // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+				$meta_key = sanitize_key( $meta_key );
+				if ( ! isset( $meta_fields[ $meta_key ] ) || ! is_scalar( $meta_value ) ) {
+					continue;
+				}
+				$meta_value = sanitize_text_field( (string) $meta_value );
+				if ( '' === $meta_value ) {
+					// Empty value removes the meta key (applied after the update below).
+					$meta_to_delete[] = $meta_key;
+				} else {
+					if ( ! isset( $post_data['meta_input'] ) ) {
+						$post_data['meta_input'] = array();
+					}
+					$post_data['meta_input'][ $meta_key ] = $meta_value;
+				}
+			}
+		}
+		// phpcs:enable WordPress.Security.NonceVerification.Missing
+
 		// Toggle status to pending if user cannot actually publish.
 		if ( ! empty( $_POST['post_status'] ) && 'publish' === $_POST['post_status'] ) {
 			if ( current_user_can( 'publish_posts' ) ) {
@@ -229,11 +270,34 @@ class WP_Press_This_Plugin {
 		 */
 		$post_data = apply_filters( 'press_this_save_post', $post_data );
 
+		/**
+		 * Fires before a Press This post is saved.
+		 *
+		 * @since NEXT
+		 *
+		 * @param int   $post_id   Post ID.
+		 * @param array $post_data The post data about to be saved.
+		 */
+		do_action( 'press_this_before_save_post', $post_id, $post_data );
+
 		$updated = wp_update_post( $post_data, true );
 
 		if ( is_wp_error( $updated ) ) {
 			wp_send_json_error( array( 'errorMessage' => $updated->get_error_message() ) );
 		} else {
+			// Apply meta deletions queued from empty editor field values.
+			foreach ( $meta_to_delete as $meta_key ) {
+				delete_post_meta( $post_id, $meta_key );
+			}
+			/**
+			 * Fires after a Press This post has been saved.
+			 *
+			 * @since NEXT
+			 *
+			 * @param int   $post_id   Post ID.
+			 * @param array $post_data The post data that was saved.
+			 */
+			do_action( 'press_this_after_save_post', $post_id, $post_data );
 			if ( isset( $post_data['post_format'] ) ) {
 				if ( current_theme_supports( 'post-formats', $post_data['post_format'] ) ) {
 					set_post_format( $post_id, $post_data['post_format'] );
@@ -1637,6 +1701,14 @@ class WP_Press_This_Plugin {
 
 			// Categories data.
 			'categories'          => $categories_data,
+
+			// Current post type (after the press_this_post_type filter).
+			'postType'            => $post_type,
+
+			// Custom post meta fields registered via press_this_editor_meta_fields.
+			'metaFields'          => function_exists( 'press_this_get_editor_meta_fields' )
+				? press_this_get_editor_meta_fields( $post_ID )
+				: array(),
 
 			// Bookmarklet version info.
 			// Only set bookmarkletVersion if we have actual POST data from bookmarklet.

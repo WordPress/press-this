@@ -40,6 +40,8 @@ import {
 	Panel,
 	PanelBody,
 	FormTokenField,
+	TextControl,
+	TextareaControl,
 } from '@wordpress/components';
 import { __, sprintf } from '@wordpress/i18n';
 import { registerCoreBlocks } from '@wordpress/block-library';
@@ -342,6 +344,7 @@ function formatScheduleDate( dateString, timezone ) {
  * @param {Array}                       props.images             Scraped images from source.
  * @param {Array}                       props.embeds             Scraped embeds from source.
  * @param {Object}                      props.categories         Available categories.
+ * @param {Object}                      props.metaFields         Custom meta fields registered from PHP, keyed by meta key.
  * @param {Array}                       props.postFormats        Available post formats.
  * @param {Object}                      props.capabilities       User capabilities.
  * @param {Object}                      props.restConfig         REST API configuration.
@@ -364,6 +367,7 @@ export default function PressThisEditor( {
 	images = [],
 	embeds = [],
 	categories: initialCategories = [],
+	metaFields = {},
 	postFormats = [],
 	capabilities = {},
 	restConfig = {},
@@ -394,6 +398,13 @@ export default function PressThisEditor( {
 	const [ postFormat, setPostFormat ] = useState( initialFormat );
 	const [ selectedCategories, setSelectedCategories ] = useState( [] );
 	const [ tags, setTags ] = useState( [] );
+	const [ metaValues, setMetaValues ] = useState( () => {
+		const initial = {};
+		Object.entries( metaFields || {} ).forEach( ( [ key, field ] ) => {
+			initial[ key ] = field?.value ?? '';
+		} );
+		return initial;
+	} );
 	const [ featuredImageId, setFeaturedImageId ] = useState( 0 );
 	const [ isSaving, setIsSaving ] = useState( false );
 	const [ isReady, setIsReady ] = useState( false );
@@ -610,6 +621,7 @@ export default function PressThisEditor( {
 						format: postFormat,
 						categories: selectedCategories,
 						tags,
+						meta: metaValues,
 						featured_image: featuredImageId,
 						force_redirect: options.forceRedirect || false,
 						date: options.date || '',
@@ -681,6 +693,7 @@ export default function PressThisEditor( {
 			postFormat,
 			selectedCategories,
 			tags,
+			metaValues,
 			featuredImageId,
 			post.id,
 			restConfig,
@@ -1029,8 +1042,77 @@ export default function PressThisEditor( {
 											/>
 										) }
 
-									{ /* Tags Panel */ }
-									{ capabilities.canAssignTags && (
+										{ /* Custom Meta Fields Panel */ }
+										{ metaFields &&
+											Object.keys( metaFields ).length >
+												0 && (
+												<PanelBody
+													title={ __(
+														'Details',
+														'press-this'
+													) }
+													initialOpen={ false }
+												>
+													{ Object.entries(
+														metaFields
+													).map(
+														( [
+															key,
+															field,
+														] ) => {
+															const label =
+																field?.label ||
+																key;
+															const value =
+																metaValues[
+																	key
+																] ?? '';
+															const onChange =
+																( next ) =>
+																	setMetaValues(
+																		(
+																			prev
+																		) => ( {
+																			...prev,
+																			[ key ]:
+																				next,
+																		} )
+																	);
+															return field?.type ===
+																'textarea' ? (
+																<TextareaControl
+																	key={ key }
+																	label={
+																		label
+																	}
+																	value={
+																		value
+																	}
+																	onChange={
+																		onChange
+																	}
+																/>
+															) : (
+																<TextControl
+																	key={ key }
+																	label={
+																		label
+																	}
+																	value={
+																		value
+																	}
+																	onChange={
+																		onChange
+																	}
+																/>
+															);
+														}
+													) }
+												</PanelBody>
+											) }
+
+										{ /* Tags Panel */ }
+										{ capabilities.canAssignTags && (
 										<PanelBody
 											title={ __( 'Tags', 'press-this' ) }
 											initialOpen={ false }
