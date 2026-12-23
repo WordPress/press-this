@@ -429,6 +429,7 @@ export default function App() {
 					images={ images }
 					embeds={ embeds }
 					categories={ data.categories || [] }
+					metaFields={ data.metaFields || {} }
 					postFormats={ data.postFormats || [] }
 					capabilities={ capabilities }
 					restConfig={ restConfig }

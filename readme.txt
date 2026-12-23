@@ -122,6 +122,23 @@ All existing hooks continue to work:
 * `press_this_suggested_html` - Filter default content templates
 * `shortcut_link` - Customize the bookmarklet URL
 
+= New Hooks in 2.1.2 =
+
+* `press_this_editor_meta_fields` - Register custom post meta fields that appear
+  in the editor sidebar and save with the post. Each field is keyed by meta key;
+  the value may be a label string or an array with `label`, `value`, and
+  `type` (`text` or `textarea`) entries. Only registered keys can be saved, and
+  an empty value deletes the stored meta. The REST `/save` endpoint accepts the
+  values in a `meta` argument keyed by meta key.
+* `press_this_before_save_post` - Action fired before the post is saved.
+  Receives the post ID and the post data array.
+* `press_this_after_save_post` - Action fired after the post is saved.
+  Receives the post ID and the post data array.
+* REST `/save` also accepts a `tax_input` argument for custom taxonomies
+  registered to the post type. Hierarchical taxonomies use term IDs, others
+  use term names. Only taxonomies the user can assign terms to are saved,
+  and an empty term list clears existing assignments.
+
 == Upgrade Notice ==
 
 = 2.1.1 =

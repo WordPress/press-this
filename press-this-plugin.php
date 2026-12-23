@@ -245,6 +245,52 @@ function press_this_register_rest_routes() {
 					'sanitize_callback' => 'absint',
 					'default'           => 0,
 				),
+				'meta'           => array(
+					'type'              => 'object',
+					'sanitize_callback' => function ( $value ) {
+						if ( ! is_array( $value ) ) {
+							return array();
+						}
+						$clean = array();
+						foreach ( $value as $key => $item ) {
+							$key = sanitize_key( (string) $key );
+							if ( '' !== $key && is_scalar( $item ) ) {
+								// Keep the raw value here. The save handler
+								// sanitizes again based on the registered
+								// field type for this post, so line breaks
+								// in textarea fields survive this stage.
+								$clean[ $key ] = (string) $item;
+							}
+						}
+						return $clean;
+					},
+					'default'           => array(),
+				),
+				'tax_input'      => array(
+					'type'              => 'object',
+					'sanitize_callback' => function ( $value ) {
+						if ( ! is_array( $value ) ) {
+							return null;
+						}
+						$clean = array();
+						foreach ( $value as $taxonomy => $terms ) {
+							$taxonomy = sanitize_key( (string) $taxonomy );
+							if ( '' === $taxonomy ) {
+								continue;
+							}
+							if ( ! is_array( $terms ) ) {
+								$terms = array( $terms );
+							}
+							// Keep every submitted entry, including
+							// non-scalars. The save handler needs to tell
+							// an intentionally empty list (clear) apart
+							// from a non-empty list of invalid values.
+							$clean[ $taxonomy ] = array_values( $terms );
+						}
+						return $clean;
+					},
+					'default'           => null,
+				),
 				'force_redirect' => array(
 					'type'    => 'boolean',
 					'default' => false,
@@ -326,6 +372,153 @@ function press_this_rest_save_permission( $request ) {
 }
 
 /**
+ * Get the custom post meta fields shown in the Press This editor.
+ *
+ * Plugins return field definitions from the 'press_this_editor_meta_fields'
+ * filter. Each entry is keyed by meta key and may be a plain label string
+ * or an array with 'label', 'value', and 'type' ('text' or 'textarea') keys.
+ * Missing labels fall back to the meta key. Values default to the current
+ * post meta value when a post ID is given.
+ *
+ * Only keys returned by this function can be saved through the Press This
+ * save endpoint, which keeps arbitrary meta from being written by request.
+ *
+ * @since NEXT
+ *
+ * @param int $post_id Post ID being edited. Default 0.
+ * @return array Sanitized field definitions keyed by meta key.
+ */
+function press_this_get_editor_meta_fields( $post_id = 0 ) {
+	$post_id = absint( $post_id );
+
+	/**
+	 * Filters the custom post meta fields shown in the Press This editor.
+	 *
+	 * Each field is keyed by meta key. The value may be a label string or an
+	 * array with 'label', 'value', and 'type' ('text' or 'textarea') entries.
+	 *
+	 * @since NEXT
+	 *
+	 * @param array $fields  Field definitions keyed by meta key.
+	 * @param int   $post_id Post ID being edited. Default 0.
+	 */
+	$fields = apply_filters( 'press_this_editor_meta_fields', array(), $post_id );
+
+	if ( ! is_array( $fields ) ) {
+		return array();
+	}
+
+	$normalized = array();
+
+	foreach ( $fields as $key => $field ) {
+		$key = sanitize_key( (string) $key );
+
+		if ( '' === $key || is_protected_meta( $key, 'post' ) ) {
+			continue;
+		}
+
+		if ( is_array( $field ) ) {
+			$label = ( isset( $field['label'] ) && is_scalar( $field['label'] ) )
+				? sanitize_text_field( (string) $field['label'] )
+				: '';
+			$type  = ( isset( $field['type'] ) && in_array( $field['type'], array( 'text', 'textarea' ), true ) )
+				? $field['type']
+				: 'text';
+			$value = ( isset( $field['value'] ) && is_scalar( $field['value'] ) )
+				? (string) $field['value']
+				: '';
+		} else {
+			$label = is_scalar( $field ) ? sanitize_text_field( (string) $field ) : '';
+			$type  = 'text';
+			$value = '';
+		}
+
+		if ( '' === $label ) {
+			$label = $key;
+		}
+
+		if ( '' === $value && $post_id ) {
+			$current = get_post_meta( $post_id, $key, true );
+			$value   = is_scalar( $current ) ? (string) $current : '';
+		}
+
+		$normalized[ $key ] = array(
+			'label' => $label,
+			'type'  => $type,
+			'value' => $value,
+		);
+	}
+
+	return $normalized;
+}
+
+/**
+ * Validate taxonomy input for a Press This save.
+ *
+ * Keeps only taxonomies registered for the post type that the current
+ * user can assign terms to. Hierarchical taxonomies use term IDs,
+ * other taxonomies use term names. An empty term list is kept so the
+ * caller can clear existing assignments.
+ *
+ * @since NEXT
+ *
+ * @param mixed  $tax_input Raw taxonomy input, keyed by taxonomy name.
+ * @param string $post_type Post type being saved.
+ * @return array Validated taxonomy input.
+ */
+function press_this_sanitize_save_tax_input( $tax_input, $post_type ) {
+	if ( ! is_array( $tax_input ) ) {
+		return array();
+	}
+
+	$validated = array();
+
+	foreach ( $tax_input as $taxonomy => $terms ) {
+		$taxonomy = sanitize_key( (string) $taxonomy );
+
+		$tax_object = get_taxonomy( $taxonomy );
+		if ( ! $tax_object || ! is_object_in_taxonomy( $post_type, $taxonomy ) ) {
+			continue;
+		}
+
+		if ( ! current_user_can( $tax_object->cap->assign_terms ) ) {
+			continue;
+		}
+
+		if ( ! is_array( $terms ) ) {
+			$terms = array( $terms );
+		}
+
+		$submitted_nonempty = ! empty( $terms );
+		$terms              = array_filter( $terms, 'is_scalar' );
+
+		if ( $tax_object->hierarchical ) {
+			$validated[ $taxonomy ] = array_values( array_filter( array_map( 'absint', $terms ) ) );
+		} else {
+			$names = array();
+
+			foreach ( $terms as $term ) {
+				$name = sanitize_text_field( (string) $term );
+				if ( '' !== $name ) {
+					$names[] = $name;
+				}
+			}
+
+			$validated[ $taxonomy ] = $names;
+		}
+
+		// A submitted list that held only invalid values is not a request
+		// to clear. Only an explicitly empty submitted list clears, so drop
+		// taxonomies whose submitted values all sanitized away.
+		if ( empty( $validated[ $taxonomy ] ) && $submitted_nonempty ) {
+			unset( $validated[ $taxonomy ] );
+		}
+	}
+
+	return $validated;
+}
+
+/**
  * REST API handler for saving a post from Press This.
  *
  * @since 2.0.1
@@ -365,9 +558,46 @@ function press_this_rest_save_post( $request ) {
 	if ( current_user_can( $tag_tax->cap->assign_terms ) ) {
 		$tags = $request->get_param( 'tags' );
 		if ( ! empty( $tags ) ) {
-			$post_data['tax_input'] = array(
-				'post_tag' => array_map( 'sanitize_text_field', $tags ),
-			);
+			$post_data['tax_input']['post_tag'] = array_map( 'sanitize_text_field', $tags );
+		}
+	}
+
+	// Handle generic taxonomy input for custom taxonomies. It stays in
+	// the post data so the press_this_save_post filter can inspect or
+	// replace it, and it is applied again after the post update below so
+	// taxonomies with a default term really clear, and term names like
+	// "0" survive. Core would otherwise restore existing assignments or
+	// the default term for an empty list.
+	$generic_tax_input = press_this_sanitize_save_tax_input( $request->get_param( 'tax_input' ), $post_type );
+	if ( ! empty( $generic_tax_input ) ) {
+		if ( ! isset( $post_data['tax_input'] ) ) {
+			$post_data['tax_input'] = array();
+		}
+		$post_data['tax_input'] = array_merge( $post_data['tax_input'], $generic_tax_input );
+	}
+
+	// Handle custom post meta fields registered from PHP.
+	$meta_values    = $request->get_param( 'meta' );
+	$meta_fields    = press_this_get_editor_meta_fields( $post_id );
+	$meta_to_delete = array();
+	if ( is_array( $meta_values ) && ! empty( $meta_fields ) ) {
+		foreach ( $meta_values as $meta_key => $meta_value ) {
+			$meta_key = sanitize_key( (string) $meta_key );
+			if ( ! isset( $meta_fields[ $meta_key ] ) || ! is_scalar( $meta_value ) ) {
+				continue;
+			}
+			$meta_value = 'textarea' === $meta_fields[ $meta_key ]['type']
+				? sanitize_textarea_field( (string) $meta_value )
+				: sanitize_text_field( (string) $meta_value );
+			if ( '' === $meta_value ) {
+				// Empty value removes the meta key (applied after the update below).
+				$meta_to_delete[] = $meta_key;
+			} else {
+				if ( ! isset( $post_data['meta_input'] ) ) {
+					$post_data['meta_input'] = array();
+				}
+				$post_data['meta_input'][ $meta_key ] = wp_slash( $meta_value );
+			}
 		}
 	}
 
@@ -430,6 +660,16 @@ function press_this_rest_save_post( $request ) {
 	 */
 	$post_data = apply_filters( 'press_this_save_post', $post_data );
 
+	/**
+	 * Fires before a Press This post is saved.
+	 *
+	 * @since NEXT
+	 *
+	 * @param int   $post_id   Post ID.
+	 * @param array $post_data The post data about to be saved.
+	 */
+	do_action( 'press_this_before_save_post', $post_id, $post_data );
+
 	$updated = wp_update_post( $post_data, true );
 
 	if ( is_wp_error( $updated ) ) {
@@ -443,6 +683,40 @@ function press_this_rest_save_post( $request ) {
 			__( 'Unable to save the post. Please try again.', 'press-this' ),
 			array( 'status' => 500 )
 		);
+	}
+
+	// Re-apply the taxonomy input from the final filtered post data.
+	// Explicit empty lists clear existing assignments, including for
+	// taxonomies with a default term, and values replaced by the
+	// press_this_save_post filter win over the submitted ones. A term
+	// assignment failure is logged but does not fail the whole save,
+	// because the post update above has already been saved.
+	$final_tax_input = ( isset( $post_data['tax_input'] ) && is_array( $post_data['tax_input'] ) )
+		? $post_data['tax_input']
+		: array();
+	foreach ( $generic_tax_input as $taxonomy => $terms ) {
+		if ( ! array_key_exists( $taxonomy, $final_tax_input ) ) {
+			continue;
+		}
+		$final_terms = $final_tax_input[ $taxonomy ];
+		if ( ! is_array( $final_terms ) ) {
+			$final_terms = array( $final_terms );
+		}
+		$final_terms = array_filter( $final_terms, 'is_scalar' );
+		$assigned    = wp_set_post_terms( $post_id, $final_terms, $taxonomy );
+		if ( is_wp_error( $assigned ) && defined( 'WP_DEBUG' ) && WP_DEBUG ) {
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Debug logging only when WP_DEBUG enabled.
+			error_log( 'Press This tax_input error: ' . $assigned->get_error_message() );
+		}
+	}
+
+	// Apply meta deletions queued from empty editor field values, unless
+	// the press_this_save_post filter supplied a replacement value.
+	foreach ( $meta_to_delete as $meta_key ) {
+		if ( isset( $post_data['meta_input'][ $meta_key ] ) ) {
+			continue;
+		}
+		delete_post_meta( $post_id, $meta_key );
 	}
 
 	// Set post format.
@@ -469,6 +743,16 @@ function press_this_rest_save_post( $request ) {
 	} elseif ( 0 === $featured_image ) {
 		delete_post_thumbnail( $post_id );
 	}
+
+	/**
+	 * Fires after a Press This post has been saved.
+	 *
+	 * @since NEXT
+	 *
+	 * @param int   $post_id   Post ID.
+	 * @param array $post_data The post data that was saved.
+	 */
+	do_action( 'press_this_after_save_post', $post_id, $post_data );
 
 	// Determine redirect URL.
 	$force_redirect = $request->get_param( 'force_redirect' );
