@@ -1042,77 +1042,57 @@ export default function PressThisEditor( {
 											/>
 										) }
 
-										{ /* Custom Meta Fields Panel */ }
-										{ metaFields &&
-											Object.keys( metaFields ).length >
-												0 && (
-												<PanelBody
-													title={ __(
-														'Details',
-														'press-this'
-													) }
-													initialOpen={ false }
-												>
-													{ Object.entries(
-														metaFields
-													).map(
-														( [
-															key,
-															field,
-														] ) => {
-															const label =
-																field?.label ||
-																key;
-															const value =
-																metaValues[
-																	key
-																] ?? '';
-															const onChange =
-																( next ) =>
-																	setMetaValues(
-																		(
-																			prev
-																		) => ( {
-																			...prev,
-																			[ key ]:
-																				next,
-																		} )
-																	);
-															return field?.type ===
-																'textarea' ? (
-																<TextareaControl
-																	key={ key }
-																	label={
-																		label
-																	}
-																	value={
-																		value
-																	}
-																	onChange={
-																		onChange
-																	}
-																/>
-															) : (
-																<TextControl
-																	key={ key }
-																	label={
-																		label
-																	}
-																	value={
-																		value
-																	}
-																	onChange={
-																		onChange
-																	}
-																/>
-															);
-														}
-													) }
-												</PanelBody>
-											) }
+									{ /* Custom Meta Fields Panel */ }
+									{ metaFields &&
+										Object.keys( metaFields ).length >
+											0 && (
+											<PanelBody
+												title={ __(
+													'Details',
+													'press-this'
+												) }
+												initialOpen={ false }
+											>
+												{ Object.entries(
+													metaFields
+												).map( ( [ key, field ] ) => {
+													const label =
+														field?.label || key;
+													const value =
+														metaValues[ key ] ?? '';
+													const onChange = ( next ) =>
+														setMetaValues(
+															( prev ) => ( {
+																...prev,
+																[ key ]: next,
+															} )
+														);
+													return field?.type ===
+														'textarea' ? (
+														<TextareaControl
+															key={ key }
+															label={ label }
+															value={ value }
+															onChange={
+																onChange
+															}
+														/>
+													) : (
+														<TextControl
+															key={ key }
+															label={ label }
+															value={ value }
+															onChange={
+																onChange
+															}
+														/>
+													);
+												} ) }
+											</PanelBody>
+										) }
 
-										{ /* Tags Panel */ }
-										{ capabilities.canAssignTags && (
+									{ /* Tags Panel */ }
+									{ capabilities.canAssignTags && (
 										<PanelBody
 											title={ __( 'Tags', 'press-this' ) }
 											initialOpen={ false }
