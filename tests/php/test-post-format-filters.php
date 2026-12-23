@@ -389,14 +389,17 @@ class Test_Post_Format_Filters extends BaseTestCase {
 	public function test_get_default_post_format_filter_can_replace_stored_option() {
 		update_option( 'press_this_default_post_format', 'quote' );
 
+		$received = null;
 		add_filter(
 			'press_this_default_post_format',
-			function ( $format ) {
-				return 'image' === $format ? 'link' : $format;
+			function ( $format ) use ( &$received ) {
+				$received = $format;
+				return 'link';
 			}
 		);
 
 		$this->assertEquals( 'link', press_this_get_default_post_format() );
+		$this->assertEquals( 'quote', $received );
 	}
 
 	/**
