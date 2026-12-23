@@ -12,7 +12,7 @@
  * License URI: http://www.gnu.org/licenses/old-licenses/gpl-2.0.html
  * Text Domain: press-this
  * Domain Path: /languages
- * Requires at least: 6.9
+ * Requires at least: 7.1
  * Requires PHP: 7.4
  *
  * @package wordpress/press-this
@@ -41,7 +41,7 @@ define( 'PRESS_THIS__VERSION', '2.1.1' );
  *
  * @since 2.0.1
  */
-define( 'PRESS_THIS__MIN_WP_VERSION', '6.9' );
+define( 'PRESS_THIS__MIN_WP_VERSION', '7.1' );
 
 /**
  * Check if the current WordPress version is compatible.

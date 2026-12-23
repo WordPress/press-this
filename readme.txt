@@ -2,7 +2,7 @@
 Contributors: kraftbj, wordpressdotorg
 Donate link: http://wordpressfoundation.org/donate/
 Tags: post, quick-post, photo-post, bookmarklet, gutenberg
-Requires at least: 6.9
+Requires at least: 7.1
 Tested up to: 7.2
 Stable tag: 2.1.1
 Requires PHP: 7.4
