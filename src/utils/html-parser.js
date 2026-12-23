@@ -856,6 +856,30 @@ export function htmlToBlocks( html, depth = 0 ) {
 }
 
 /**
+ * Check whether generated block markup consists only of paragraph blocks.
+ *
+ * Used for text selections: a selection that is nothing but paragraphs
+ * (including inline-only selections, which `htmlToBlocks` turns into a
+ * single paragraph) should be presented as quoted source content, the
+ * same as the plain-text fallback below. Selections containing headings,
+ * lists, code, or an existing blockquote keep their own structure and are
+ * not wrapped again.
+ *
+ * @param {string} blocks Generated block markup from `htmlToBlocks`.
+ * @return {boolean} True when every block in the markup is a paragraph.
+ */
+function isParagraphOnlyBlocks( blocks ) {
+	if ( ! blocks || ! blocks.includes( '<!-- wp:paragraph' ) ) {
+		return false;
+	}
+	const remainder = blocks.replace(
+		/<!-- wp:paragraph(?:\s[^>]*)?-->[\s\S]*?<!-- \/wp:paragraph -->/g,
+		''
+	);
+	return remainder.trim() === '';
+}
+
+/**
  * Build suggested content from server-returned metadata.
  *
  * All dynamic content is escaped.
@@ -864,7 +888,10 @@ export function htmlToBlocks( html, depth = 0 ) {
  * When `data.selectionHtml` is provided the selected HTML is converted to
  * formatted Gutenberg blocks via `htmlToBlocks`. If the conversion produces
  * no blocks (e.g. the selection contained only script tags), the function
- * falls back to `data.description` in a plain-text quote block.
+ * falls back to `data.description` in a plain-text quote block. When the
+ * conversion produces only paragraph blocks, those blocks are wrapped in
+ * a quote block so selected source text keeps its previous presentation;
+ * mixed selections keep the block structure from the source page.
  *
  * @param {Object} data               Server-returned metadata object.
  * @param {string} data.selectionHtml Optional HTML string of the user's selection.
@@ -918,8 +945,14 @@ ${ escapeHtml( safeSourceUrl ) }
 	}
 
 	if ( selectionBlocks ) {
-		// HTML selection converted successfully to blocks.
-		content += selectionBlocks + '\n\n';
+		// HTML selection converted successfully to blocks. Paragraph-only
+		// selections are quoted source text, so wrap them in a quote block
+		// to match the plain-text path; richer selections keep their blocks.
+		if ( isParagraphOnlyBlocks( selectionBlocks ) ) {
+			content += `<!-- wp:quote -->\n<blockquote class="wp-block-quote">${ selectionBlocks.trim() }</blockquote>\n<!-- /wp:quote -->\n\n`;
+		} else {
+			content += selectionBlocks + '\n\n';
+		}
 	} else if ( data.description ) {
 		// No HTML selection (or it produced no blocks) – use plain-text quote.
 		content += `<!-- wp:quote -->
