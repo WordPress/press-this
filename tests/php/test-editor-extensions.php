@@ -369,6 +369,58 @@ class Test_Press_This_Editor_Extensions extends BaseTestCase {
 	}
 
 	/**
+	 * Test that a list of only invalid values does not clear terms.
+	 */
+	public function test_rest_save_null_term_list_does_not_clear() {
+		$term    = wp_insert_term( 'Comedy', 'pt-genre' );
+		$term_id = is_wp_error( $term ) ? (int) $term->get_error_data()['term_id'] : (int) $term['term_id'];
+		wp_set_post_terms( $this->test_post_id, array( $term_id ), 'pt-genre' );
+
+		$request = new WP_REST_Request( 'POST', '/press-this/v1/save' );
+		$request->set_param( 'post_id', $this->test_post_id );
+		$request->set_param( 'title', 'Taxonomy Post' );
+		$request->set_param( 'content', '<p>Content</p>' );
+		$request->set_param( 'tax_input', array( 'pt-genre' => array( null ) ) );
+
+		press_this_rest_save_post( $request );
+
+		$assigned = wp_get_post_terms( $this->test_post_id, 'pt-genre', array( 'fields' => 'ids' ) );
+		$this->assertContains( $term_id, array_map( 'intval', $assigned ) );
+	}
+
+	/**
+	 * Test that terms set by press_this_save_post win over submitted tax_input.
+	 */
+	public function test_save_filter_tax_input_wins() {
+		$term_a = wp_insert_term( 'Submitted', 'pt-genre' );
+		$term_b = wp_insert_term( 'Filtered', 'pt-genre' );
+		$id_a   = is_wp_error( $term_a ) ? (int) $term_a->get_error_data()['term_id'] : (int) $term_a['term_id'];
+		$id_b   = is_wp_error( $term_b ) ? (int) $term_b->get_error_data()['term_id'] : (int) $term_b['term_id'];
+
+		add_filter(
+			'press_this_save_post',
+			function ( $post_data ) use ( $id_b ) {
+				$post_data['tax_input']['pt-genre'] = array( $id_b );
+				return $post_data;
+			}
+		);
+
+		$request = new WP_REST_Request( 'POST', '/press-this/v1/save' );
+		$request->set_param( 'post_id', $this->test_post_id );
+		$request->set_param( 'title', 'Taxonomy Post' );
+		$request->set_param( 'content', '<p>Content</p>' );
+		$request->set_param( 'tax_input', array( 'pt-genre' => array( $id_a ) ) );
+
+		press_this_rest_save_post( $request );
+
+		$assigned = array_map( 'intval', wp_get_post_terms( $this->test_post_id, 'pt-genre', array( 'fields' => 'ids' ) ) );
+		$this->assertContains( $id_b, $assigned );
+		$this->assertNotContains( $id_a, $assigned );
+
+		remove_all_filters( 'press_this_save_post' );
+	}
+
+	/**
 	 * Test that the before/after save actions fire around the update.
 	 */
 	public function test_save_actions_fire() {

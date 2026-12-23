@@ -294,14 +294,21 @@ class WP_Press_This_Plugin {
 		} else {
 			// Apply explicitly cleared taxonomies. Doing this after the
 			// update makes empty lists clear even for taxonomies that
-			// have a default term configured.
+			// have a default term configured. The clear only runs when
+			// the final filtered tax_input still asks for an empty list,
+			// so press_this_save_post replacements win and removing the
+			// entry cancels the clear.
 			foreach ( $taxonomies_to_clear as $taxonomy ) {
-				if ( ! isset( $post_data['tax_input'][ $taxonomy ] ) ) {
-					if ( ! isset( $post_data['tax_input'] ) ) {
-						$post_data['tax_input'] = array();
-					}
-					$post_data['tax_input'][ $taxonomy ] = array();
+				if ( isset( $post_data['tax_input'][ $taxonomy ] ) && ! empty( $post_data['tax_input'][ $taxonomy ] ) ) {
+					continue;
 				}
+				if ( isset( $post_data['tax_input'] ) && is_array( $post_data['tax_input'] ) && ! array_key_exists( $taxonomy, $post_data['tax_input'] ) && ! empty( $post_data['tax_input'] ) ) {
+					continue;
+				}
+				if ( ! isset( $post_data['tax_input'] ) ) {
+					$post_data['tax_input'] = array();
+				}
+				$post_data['tax_input'][ $taxonomy ] = array();
 				wp_set_post_terms( $post_id, array(), $taxonomy );
 			}
 

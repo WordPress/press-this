@@ -255,18 +255,11 @@ function press_this_register_rest_routes() {
 						foreach ( $value as $key => $item ) {
 							$key = sanitize_key( (string) $key );
 							if ( '' !== $key && is_scalar( $item ) ) {
-								// Type aware sanitization keeps line breaks in
-								// fields registered as textarea.
-								$field_type = 'text';
-								if ( function_exists( 'press_this_get_editor_meta_fields' ) ) {
-									$registered = press_this_get_editor_meta_fields();
-									if ( isset( $registered[ $key ] ) ) {
-										$field_type = $registered[ $key ]['type'];
-									}
-								}
-								$clean[ $key ] = 'textarea' === $field_type
-									? sanitize_textarea_field( (string) $item )
-									: sanitize_text_field( (string) $item );
+								// Keep the raw value here. The save handler
+								// sanitizes again based on the registered
+								// field type for this post, so line breaks
+								// in textarea fields survive this stage.
+								$clean[ $key ] = (string) $item;
 							}
 						}
 						return $clean;
@@ -288,7 +281,11 @@ function press_this_register_rest_routes() {
 							if ( ! is_array( $terms ) ) {
 								$terms = array( $terms );
 							}
-							$clean[ $taxonomy ] = array_values( array_filter( $terms, 'is_scalar' ) );
+							// Keep every submitted entry, including
+							// non-scalars. The save handler needs to tell
+							// an intentionally empty list (clear) apart
+							// from a non-empty list of invalid values.
+							$clean[ $taxonomy ] = array_values( $terms );
 						}
 						return $clean;
 					},
@@ -564,11 +561,19 @@ function press_this_rest_save_post( $request ) {
 		}
 	}
 
-	// Handle generic taxonomy input for custom taxonomies. It is applied
-	// after the post update below so taxonomies with a default term really
-	// clear, and term names like "0" survive. Core would otherwise restore
-	// existing assignments or the default term for an empty list.
+	// Handle generic taxonomy input for custom taxonomies. It stays in
+	// the post data so the press_this_save_post filter can inspect or
+	// replace it, and it is applied again after the post update below so
+	// taxonomies with a default term really clear, and term names like
+	// "0" survive. Core would otherwise restore existing assignments or
+	// the default term for an empty list.
 	$generic_tax_input = press_this_sanitize_save_tax_input( $request->get_param( 'tax_input' ), $post_type );
+	if ( ! empty( $generic_tax_input ) ) {
+		if ( ! isset( $post_data['tax_input'] ) ) {
+			$post_data['tax_input'] = array();
+		}
+		$post_data['tax_input'] = array_merge( $post_data['tax_input'], $generic_tax_input );
+	}
 
 	// Handle custom post meta fields registered from PHP.
 	$meta_values    = $request->get_param( 'meta' );
@@ -679,29 +684,29 @@ function press_this_rest_save_post( $request ) {
 		);
 	}
 
-	// Apply taxonomy input validated above. Explicit empty lists clear
-	// existing assignments, including for taxonomies with a default term.
+	// Re-apply the taxonomy input from the final filtered post data.
+	// Explicit empty lists clear existing assignments, including for
+	// taxonomies with a default term, and values replaced by the
+	// press_this_save_post filter win over the submitted ones. A term
+	// assignment failure is logged but does not fail the whole save,
+	// because the post update above has already been saved.
+	$final_tax_input = ( isset( $post_data['tax_input'] ) && is_array( $post_data['tax_input'] ) )
+		? $post_data['tax_input']
+		: array();
 	foreach ( $generic_tax_input as $taxonomy => $terms ) {
-		$assigned = wp_set_post_terms( $post_id, $terms, $taxonomy );
-		if ( is_wp_error( $assigned ) ) {
-			if ( defined( 'WP_DEBUG' ) && WP_DEBUG ) {
-				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Debug logging only when WP_DEBUG enabled.
-				error_log( 'Press This tax_input error: ' . $assigned->get_error_message() );
-			}
-			return new WP_Error(
-				'press_this_taxonomy_save_failed',
-				__( 'Unable to save the custom taxonomy terms. Please try again.', 'press-this' ),
-				array( 'status' => 500 )
-			);
+		if ( ! array_key_exists( $taxonomy, $final_tax_input ) ) {
+			continue;
 		}
-	}
-
-	// Reflect the applied taxonomy input in the saved post data.
-	if ( ! empty( $generic_tax_input ) ) {
-		if ( ! isset( $post_data['tax_input'] ) ) {
-			$post_data['tax_input'] = array();
+		$final_terms = $final_tax_input[ $taxonomy ];
+		if ( ! is_array( $final_terms ) ) {
+			$final_terms = array( $final_terms );
 		}
-		$post_data['tax_input'] = array_merge( $post_data['tax_input'], $generic_tax_input );
+		$final_terms = array_filter( $final_terms, 'is_scalar' );
+		$assigned    = wp_set_post_terms( $post_id, $final_terms, $taxonomy );
+		if ( is_wp_error( $assigned ) && defined( 'WP_DEBUG' ) && WP_DEBUG ) {
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Debug logging only when WP_DEBUG enabled.
+			error_log( 'Press This tax_input error: ' . $assigned->get_error_message() );
+		}
 	}
 
 	// Apply meta deletions queued from empty editor field values, unless
