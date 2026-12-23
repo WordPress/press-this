@@ -154,6 +154,23 @@ test.describe( 'HTML Selection Preservation', () => {
 			await expect( list.first() ).toContainText( 'Second' );
 		} );
 
+		test( 'paragraph-only selection is wrapped in a quote block', async ( {
+			loggedInPage: page,
+		} ) => {
+			await loadEditor( page );
+			await sendPostMessage( page, {
+				sel_html: '<p>Selected passage to quote.</p><p>Second paragraph.</p>',
+			} );
+			await waitForBlocks( page );
+
+			const quote = page.locator(
+				`${ editorContent } [data-type="core/quote"]`
+			);
+			await expect( quote ).toBeVisible();
+			await expect( quote ).toContainText( 'Selected passage to quote.' );
+			await expect( quote ).toContainText( 'Second paragraph.' );
+		} );
+
 		test( 'blockquote', async ( { loggedInPage: page } ) => {
 			await loadEditor( page );
 			await sendPostMessage( page, {

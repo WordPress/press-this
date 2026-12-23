@@ -695,6 +695,84 @@ describe( 'buildSuggestedContent with selectionHtml', () => {
 		expect( result ).toContain( 'Source:' );
 	} );
 
+	test( 'wraps a single paragraph selection in a quote block', () => {
+		const result = buildSuggestedContent(
+			{
+				selectionHtml: '<p>Selected sentence.</p>',
+				description: 'Plain description',
+				title: 'Article',
+			},
+			sourceUrl
+		);
+
+		expect( result ).toContain( '<!-- wp:quote -->' );
+		expect( result ).toContain( '<!-- wp:paragraph -->' );
+		expect( result ).toContain( 'Selected sentence.' );
+		expect( result ).toContain( 'Source:' );
+		// The paragraph must sit inside the quote, before its close.
+		const quoteStart = result.indexOf( '<!-- wp:quote -->' );
+		const quoteEnd = result.indexOf( '<!-- /wp:quote -->' );
+		const paraStart = result.indexOf( '<!-- wp:paragraph -->' );
+		expect( paraStart ).toBeGreaterThan( quoteStart );
+		expect( paraStart ).toBeLessThan( quoteEnd );
+	} );
+
+	test( 'wraps multiple paragraph selections in one quote block', () => {
+		const result = buildSuggestedContent(
+			{
+				selectionHtml: '<p>First.</p><p>Second.</p>',
+				title: 'Article',
+			},
+			sourceUrl
+		);
+
+		expect( result.match( /<!-- wp:quote -->/g ) ).toHaveLength( 1 );
+		expect( result.match( /<!-- wp:paragraph -->/g ) ).toHaveLength( 3 );
+		expect( result ).toContain( 'First.' );
+		expect( result ).toContain( 'Second.' );
+	} );
+
+	test( 'wraps an inline-only selection in a quote block', () => {
+		const result = buildSuggestedContent(
+			{
+				selectionHtml: 'Just <strong>inline</strong> text.',
+				title: 'Article',
+			},
+			sourceUrl
+		);
+
+		expect( result ).toContain( '<!-- wp:quote -->' );
+		expect( result ).toContain( '<strong>inline</strong>' );
+	} );
+
+	test( 'preserves inline formatting inside the quote block', () => {
+		const result = buildSuggestedContent(
+			{
+				selectionHtml:
+					'<p>Has <strong>bold</strong> and <em>italic</em>.</p>',
+				title: 'Article',
+			},
+			sourceUrl
+		);
+
+		expect( result ).toContain( '<!-- wp:quote -->' );
+		expect( result ).toContain( '<strong>bold</strong>' );
+		expect( result ).toContain( '<em>italic</em>' );
+	} );
+
+	test( 'does not wrap an existing blockquote selection again', () => {
+		const result = buildSuggestedContent(
+			{
+				selectionHtml: '<blockquote><p>Already quoted.</p></blockquote>',
+				title: 'Article',
+			},
+			sourceUrl
+		);
+
+		expect( result.match( /<!-- wp:quote -->/g ) ).toHaveLength( 1 );
+		expect( result ).toContain( 'Already quoted.' );
+	} );
+
 	test( 'selectionHtml takes priority over description', () => {
 		const result = buildSuggestedContent(
 			{
