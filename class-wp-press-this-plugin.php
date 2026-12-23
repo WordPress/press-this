@@ -19,7 +19,7 @@ class WP_Press_This_Plugin {
 	 *
 	 * @since 2.0.1
 	 */
-	const VERSION = 11;
+	const VERSION = 12;
 
 	/**
 	 * Bookmarklet version number.
@@ -557,10 +557,22 @@ class WP_Press_This_Plugin {
 	private function process_meta_entry( $meta_name, $meta_value, $data ) {
 		if ( preg_match( '/:?(title|description|keywords|site_name)$/', $meta_name ) ) {
 			$data['_meta'][ $meta_name ] = $meta_value;
+		} elseif ( preg_match( '/^(og:type|article:.*|twitter:url|author|book:author|music:musician|application-name|citation_author|citation_date|parsely-.*)$/i', $meta_name ) ||
+			preg_match( '/^(dc|dcterms)\./i', $meta_name ) ) {
+			// Preserve richer metadata for later use (site name, type, author, dates, tags).
+			$data['_meta'][ $meta_name ] = $meta_value;
 		} else {
 			switch ( $meta_name ) {
 				case 'og:url':
+					// og:url is a page URL, not an embed. Keep it as meta so
+					// get_canonical_link() can use it as a canonical fallback.
+					$url_value = $this->limit_url( $meta_value );
+					if ( ! empty( $url_value ) ) {
+						$data['_meta'][ $meta_name ] = $url_value;
+					}
+					break;
 				case 'og:video':
+				case 'og:video:url':
 				case 'og:video:secure_url':
 					$meta_value = $this->limit_embed( $meta_value );
 
@@ -572,6 +584,19 @@ class WP_Press_This_Plugin {
 						$data['_embeds'][] = $meta_value;
 					}
 
+					break;
+				case 'og:audio':
+				case 'og:audio:url':
+				case 'og:audio:secure_url':
+					$audio_value = $this->limit_url( $meta_value );
+					if ( ! empty( $audio_value ) ) {
+						if ( ! isset( $data['_audio'] ) ) {
+							$data['_audio'] = array();
+						}
+						if ( ! in_array( $audio_value, $data['_audio'], true ) ) {
+							$data['_audio'][] = $audio_value;
+						}
+					}
 					break;
 				case 'og:image':
 				case 'og:image:secure_url':
@@ -686,7 +711,7 @@ class WP_Press_This_Plugin {
 		 */
 		if ( apply_filters( 'enable_press_this_media_discovery', true ) ) {
 			// Process POST data from modern bookmarklet (no server-side fallback).
-			foreach ( array( '_images', '_embeds', '_og_video' ) as $type ) {
+			foreach ( array( '_images', '_embeds', '_og_video', '_og_audio' ) as $type ) {
 				if ( empty( $_POST[ $type ] ) ) {
 					continue;
 				}
@@ -700,6 +725,9 @@ class WP_Press_This_Plugin {
 				foreach ( $items as $key => $value ) {
 					if ( '_images' === $type ) {
 						$value = $this->limit_img( wp_unslash( $value ) );
+					} elseif ( '_og_audio' === $type ) {
+						// Audio URLs are plain media URLs, not oEmbed providers.
+						$value = $this->limit_url( wp_unslash( $value ) );
 					} else {
 						// Both _embeds and _og_video are embed URLs.
 						$value = $this->limit_embed( wp_unslash( $value ) );
@@ -713,6 +741,14 @@ class WP_Press_This_Plugin {
 							}
 							if ( ! in_array( $value, $data['_embeds'], true ) ) {
 								$data['_embeds'][] = $value;
+							}
+						} elseif ( '_og_audio' === $type ) {
+							// Normalize _og_audio into _audio.
+							if ( ! isset( $data['_audio'] ) ) {
+								$data['_audio'] = array();
+							}
+							if ( ! in_array( $value, $data['_audio'], true ) ) {
+								$data['_audio'][] = $value;
 							}
 						} else {
 							$data[ $type ][] = $value;
@@ -751,7 +787,7 @@ class WP_Press_This_Plugin {
 						}
 					} elseif ( '_jsonld' === $type ) {
 						// Process JSON-LD structured data.
-						if ( in_array( $key, array( 'canonical', 'headline', 'description', 'image' ), true ) ) {
+						if ( in_array( $key, array( 'canonical', 'headline', 'description', 'image', 'author', 'datePublished', 'dateModified' ), true ) ) {
 							if ( 'canonical' === $key || 'image' === $key ) {
 								$data[ $type ][ $key ] = $this->limit_url( wp_unslash( $value ) );
 							} else {
@@ -1076,6 +1112,7 @@ class WP_Press_This_Plugin {
 	 * Gets the source page's site name, based on passed meta data.
 	 *
 	 * @since 1.0.0
+	 * @since next Also reads preserved application-name meta.
 	 *
 	 * @param array $data The site's data.
 	 * @return string Discovered site name, or empty
@@ -1092,6 +1129,68 @@ class WP_Press_This_Plugin {
 		}
 
 		return $name;
+	}
+
+	/**
+	 * Get a list of audio URLs with no duplicates.
+	 *
+	 * @since next
+	 *
+	 * @param array $data The site's data.
+	 * @return array Audio URLs selected to be available.
+	 */
+	public function get_audio( $data ) {
+		$selected_audio = array();
+
+		if ( ! empty( $data['_audio'] ) && is_array( $data['_audio'] ) ) {
+			foreach ( $data['_audio'] as $src ) {
+				// Values are already normalized by limit_url() on ingestion.
+				// Validate again without decoding percent escapes a second time.
+				if ( ! is_string( $src ) || strlen( $src ) > 2048 ) {
+					continue;
+				}
+				$url = esc_url_raw( $src, array( 'http', 'https' ) );
+				if ( ! $url || ! preg_match( '#^https?://#i', $url ) ) {
+					continue;
+				}
+				if ( ! in_array( $url, $selected_audio, true ) ) {
+					$selected_audio[] = $url;
+				}
+			}
+		}
+
+		return $selected_audio;
+	}
+
+	/**
+	 * Gets the source page's author, based on passed meta and JSON-LD data.
+	 *
+	 * @since next
+	 *
+	 * @param array $data The site's data.
+	 * @return string Discovered author name, or empty
+	 */
+	public function get_source_author( $data ) {
+		if ( ! empty( $data['_meta'] ) ) {
+			$meta = $data['_meta'];
+			foreach ( array( 'article:author', 'book:author', 'music:musician', 'citation_author', 'parsely-author', 'author' ) as $key ) {
+				if ( ! empty( $meta[ $key ] ) ) {
+					return $meta[ $key ];
+				}
+			}
+			// Dublin Core creator keys are case-insensitive (DC.Creator, dc.creator, ...).
+			foreach ( $meta as $key => $value ) {
+				if ( preg_match( '/^(dc|dcterms)\.creator$/i', (string) $key ) && ! empty( $value ) ) {
+					return $value;
+				}
+			}
+		}
+
+		if ( ! empty( $data['_jsonld']['author'] ) ) {
+			return $data['_jsonld']['author'];
+		}
+
+		return '';
 	}
 
 	/**
@@ -1799,6 +1898,9 @@ class WP_Press_This_Plugin {
 			'content'       => $post_content,
 			'images'        => $this->get_images( $data ),
 			'embeds'        => $this->get_embeds( $data ),
+			'audio'         => $this->get_audio( $data ),
+			'author'        => $this->get_source_author( $data ),
+			'siteName'      => $this->get_source_site_name( $data ),
 			'url'           => ! empty( $data['u'] ) ? $data['u'] : '',
 			'nonce'         => wp_create_nonce( 'update-post_' . $post_id ),
 			'categoryNonce' => wp_create_nonce( 'add-category' ),

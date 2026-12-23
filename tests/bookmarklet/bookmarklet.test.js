@@ -242,6 +242,29 @@ describe( 'Bookmarklet Functionality', () => {
 		).toBe( true );
 	} );
 
+	test( 'Enhanced data extraction - Open Graph audio', () => {
+		// Check for og:audio detection.
+		expect( bookmarkletSource ).toContain( 'og:audio' );
+
+		// Check for _og_audio POST data.
+		expect(
+			bookmarkletSource.includes( '_og_audio[]' ) ||
+			bookmarkletSource.includes( "'_og_audio[]'" )
+		).toBe( true );
+	} );
+
+	test( 'Enhanced data extraction - media elements', () => {
+		// Check for video/audio element source extraction.
+		expect( bookmarkletSource ).toContain( 'video source[src]' );
+		expect( bookmarkletSource ).toContain( 'audio source[src]' );
+	} );
+
+	test( 'Enhanced data extraction - JSON-LD author and dates', () => {
+		expect( bookmarkletSource ).toContain( '_jsonld[author]' );
+		expect( bookmarkletSource ).toContain( '_jsonld[datePublished]' );
+		expect( bookmarkletSource ).toContain( '_jsonld[dateModified]' );
+	} );
+
 	test( 'Falls back to window.name transport when popup is blocked', () => {
 		// Check for popup null check (fallback for mobile browsers).
 		expect( bookmarkletSource ).toContain( 'if ( popup )' );

@@ -408,4 +408,231 @@ class Test_Press_This_HTML_Parsing_Extended extends BaseTestCase {
 		$this->assertNotEmpty( $metadata['images'] );
 		$this->assertStringContainsString( 'example.com', $metadata['images'][0] );
 	}
+
+	/**
+	 * Test site_name and type extraction from Open Graph tags.
+	 */
+	public function test_parse_site_name_and_type() {
+		$html = '<html><head>
+			<meta property="og:site_name" content="Example News">
+			<meta property="og:type" content="article">
+		</head><body></body></html>';
+
+		$metadata = press_this_parse_html_metadata( $html, 'https://example.com/' );
+		$this->assertEquals( 'Example News', $metadata['site_name'] );
+		$this->assertEquals( 'article', $metadata['type'] );
+	}
+
+	/**
+	 * Test og:url is used as canonical fallback.
+	 */
+	public function test_parse_canonical_fallback_og_url() {
+		$html = '<html><head>
+			<meta property="og:url" content="https://example.com/og-canonical">
+		</head><body></body></html>';
+
+		$metadata = press_this_parse_html_metadata( $html, 'https://example.com/' );
+		$this->assertEquals( 'https://example.com/og-canonical', $metadata['canonical'] );
+	}
+
+	/**
+	 * Test canonical link wins over og:url.
+	 */
+	public function test_parse_canonical_link_wins_over_og_url() {
+		$html = '<html><head>
+			<link rel="canonical" href="https://example.com/link-canonical">
+			<meta property="og:url" content="https://example.com/og-canonical">
+		</head><body></body></html>';
+
+		$metadata = press_this_parse_html_metadata( $html, 'https://example.com/' );
+		$this->assertEquals( 'https://example.com/link-canonical', $metadata['canonical'] );
+	}
+
+	/**
+	 * Test twitter:image is included in images.
+	 */
+	public function test_parse_twitter_image() {
+		$html = '<html><head>
+			<meta name="twitter:image" content="https://example.com/twitter.jpg">
+		</head><body></body></html>';
+
+		$metadata = press_this_parse_html_metadata( $html, 'https://example.com/' );
+		$this->assertNotEmpty( $metadata['images'] );
+		$this->assertStringContainsString( 'twitter.jpg', $metadata['images'][0] );
+	}
+
+	/**
+	 * Test og:image:secure_url is included in images.
+	 */
+	public function test_parse_og_image_secure_url() {
+		$html = '<html><head>
+			<meta property="og:image:secure_url" content="https://example.com/secure.jpg">
+		</head><body></body></html>';
+
+		$metadata = press_this_parse_html_metadata( $html, 'https://example.com/' );
+		$this->assertNotEmpty( $metadata['images'] );
+		$this->assertStringContainsString( 'secure.jpg', $metadata['images'][0] );
+	}
+
+	/**
+	 * Test og:audio extraction.
+	 */
+	public function test_parse_og_audio() {
+		$html = '<html><head>
+			<meta property="og:audio" content="https://example.com/episode.mp3">
+		</head><body></body></html>';
+
+		$metadata = press_this_parse_html_metadata( $html, 'https://example.com/' );
+		$this->assertNotEmpty( $metadata['audio'] );
+		$this->assertStringContainsString( 'episode.mp3', $metadata['audio'][0] );
+	}
+
+	/**
+	 * Test article author, dates, and tags extraction.
+	 */
+	public function test_parse_article_metadata() {
+		$html = '<html><head>
+			<meta property="og:type" content="article">
+			<meta property="article:author" content="Jane Doe">
+			<meta property="article:published_time" content="2024-01-15T10:00:00Z">
+			<meta property="article:modified_time" content="2024-01-16T10:00:00Z">
+			<meta property="article:tag" content="WordPress">
+			<meta property="article:tag" content="PHP">
+		</head><body></body></html>';
+
+		$metadata = press_this_parse_html_metadata( $html, 'https://example.com/' );
+		$this->assertEquals( 'Jane Doe', $metadata['author'] );
+		$this->assertEquals( '2024-01-15T10:00:00Z', $metadata['published'] );
+		$this->assertEquals( '2024-01-16T10:00:00Z', $metadata['modified'] );
+		$this->assertContains( 'WordPress', $metadata['tags'] );
+		$this->assertContains( 'PHP', $metadata['tags'] );
+	}
+
+	/**
+	 * Test Dublin Core author and date fallbacks.
+	 */
+	public function test_parse_dublin_core_fallbacks() {
+		$html = '<html><head>
+			<meta name="DC.creator" content="John Smith">
+			<meta name="DC.date" content="2023-06-01">
+		</head><body></body></html>';
+
+		$metadata = press_this_parse_html_metadata( $html, 'https://example.com/' );
+		$this->assertEquals( 'John Smith', $metadata['author'] );
+		$this->assertEquals( '2023-06-01', $metadata['published'] );
+	}
+
+	/**
+	 * Test generic author meta fallback.
+	 */
+	public function test_parse_generic_author() {
+		$html = '<html><head>
+			<meta name="author" content="Generic Author">
+		</head><body></body></html>';
+
+		$metadata = press_this_parse_html_metadata( $html, 'https://example.com/' );
+		$this->assertEquals( 'Generic Author', $metadata['author'] );
+	}
+
+	/**
+	 * Test keywords are used as tags fallback.
+	 */
+	public function test_parse_keywords_as_tags() {
+		$html = '<html><head>
+			<meta name="keywords" content="alpha, beta, gamma">
+		</head><body></body></html>';
+
+		$metadata = press_this_parse_html_metadata( $html, 'https://example.com/' );
+		$this->assertContains( 'alpha', $metadata['tags'] );
+		$this->assertContains( 'beta', $metadata['tags'] );
+		$this->assertContains( 'gamma', $metadata['tags'] );
+	}
+
+	/**
+	 * Test video element source is added to embeds.
+	 */
+	public function test_parse_video_element_source() {
+		$html = '<html><head></head><body>
+			<video src="https://example.com/movie.mp4"></video>
+		</body></html>';
+
+		$metadata = press_this_parse_html_metadata( $html, 'https://example.com/' );
+		$this->assertNotEmpty( $metadata['embeds'] );
+		$this->assertStringContainsString( 'movie.mp4', $metadata['embeds'][0] );
+	}
+
+	/**
+	 * Test audio element source with source child is added to audio.
+	 */
+	public function test_parse_audio_element_source_child() {
+		$html = '<html><head></head><body>
+			<audio><source src="https://example.com/clip.mp3"></audio>
+		</body></html>';
+
+		$metadata = press_this_parse_html_metadata( $html, 'https://example.com/' );
+		$this->assertNotEmpty( $metadata['audio'] );
+		$this->assertStringContainsString( 'clip.mp3', $metadata['audio'][0] );
+	}
+
+	/**
+	 * Test JSON-LD headline, description, and image fallbacks.
+	 */
+	public function test_parse_json_ld_fallbacks() {
+		$json_ld = wp_json_encode(
+			array(
+				'@context'    => 'https://schema.org',
+				'@type'       => 'Article',
+				'headline'    => 'JSON-LD Headline',
+				'description' => 'JSON-LD Description',
+				'image'       => 'https://example.com/ld-image.jpg',
+			)
+		);
+		$html      = '<html><head><script type="application/ld+json">' . $json_ld . '</script></head><body></body></html>';
+
+		$metadata = press_this_parse_html_metadata( $html, 'https://example.com/' );
+		$this->assertEquals( 'JSON-LD Headline', $metadata['title'] );
+		$this->assertEquals( 'JSON-LD Description', $metadata['description'] );
+		$this->assertNotEmpty( $metadata['images'] );
+		$this->assertStringContainsString( 'ld-image.jpg', $metadata['images'][0] );
+	}
+
+	/**
+	 * Test JSON-LD author and dates.
+	 */
+	public function test_parse_json_ld_author_and_dates() {
+		$json_ld = wp_json_encode(
+			array(
+				'@context'      => 'https://schema.org',
+				'@type'         => 'BlogPosting',
+				'headline'      => 'Post Title',
+				'author'        => array(
+					'@type' => 'Person',
+					'name'  => 'LD Author',
+				),
+				'datePublished' => '2024-02-01T08:00:00Z',
+				'dateModified'  => '2024-02-02T08:00:00Z',
+			)
+		);
+		$html      = '<html><head><script type="application/ld+json">' . $json_ld . '</script></head><body></body></html>';
+
+		$metadata = press_this_parse_html_metadata( $html, 'https://example.com/' );
+		$this->assertEquals( 'LD Author', $metadata['author'] );
+		$this->assertEquals( '2024-02-01T08:00:00Z', $metadata['published'] );
+		$this->assertEquals( '2024-02-02T08:00:00Z', $metadata['modified'] );
+	}
+
+	/**
+	 * Test empty HTML returns the new default keys.
+	 */
+	public function test_parse_empty_html_new_keys() {
+		$metadata = press_this_parse_html_metadata( '', 'https://example.com/' );
+
+		$this->assertEquals( '', $metadata['site_name'] );
+		$this->assertEquals( '', $metadata['type'] );
+		$this->assertEmpty( $metadata['audio'] );
+		$this->assertEquals( '', $metadata['author'] );
+		$this->assertEquals( '', $metadata['published'] );
+		$this->assertEquals( '', $metadata['modified'] );
+		$this->assertEmpty( $metadata['tags'] );
+	}
 }

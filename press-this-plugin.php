@@ -1445,7 +1445,14 @@ function press_this_rest_scrape_url( $request ) {
 			'description' => $metadata['description'],
 			'images'      => $metadata['images'],
 			'embeds'      => $metadata['embeds'],
+			'audio'       => $metadata['audio'],
 			'canonical'   => $metadata['canonical'],
+			'site_name'   => $metadata['site_name'],
+			'type'        => $metadata['type'],
+			'author'      => $metadata['author'],
+			'published'   => $metadata['published'],
+			'modified'    => $metadata['modified'],
+			'tags'        => $metadata['tags'],
 		)
 	);
 }
@@ -1558,14 +1565,20 @@ function press_this_is_filtered_image( $src, $classname, $width, $height ) {
  * for malformed HTML.
  *
  * Priority order for extraction:
- * - Title: og:title > twitter:title > <title>
- * - Description: og:description > twitter:description > meta description
+ * - Title: og:title > twitter:title > JSON-LD headline > Dublin Core title > <title>
+ * - Description: og:description > twitter:description > JSON-LD description > meta description
+ * - Canonical: link rel="canonical" > og:url > twitter:url > JSON-LD mainEntityOfPage
+ * - Author: article:author > book:author > music:musician > DC creator > citation_author > parsely-author > author
+ * - Published: article:published_time > DC date > citation_date > parsely-pub-date > JSON-LD datePublished
  *
  * @since 2.0.1
+ * @since next Added site_name, type, audio, author, published, modified, and tags extraction,
+ *             Twitter image and og:url fallbacks, media element sources, and JSON-LD support.
  *
  * @param string $html     Raw HTML content.
  * @param string $base_url Base URL for resolving relative URLs.
- * @return array Extracted metadata with keys: title, description, images, embeds, canonical.
+ * @return array Extracted metadata with keys: title, description, images, embeds, canonical,
+ *               site_name, type, audio, author, published, modified, tags.
  */
 function press_this_parse_html_metadata( $html, $base_url ) {
 	// phpcs:disable WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM API uses camelCase properties.
@@ -1576,6 +1589,13 @@ function press_this_parse_html_metadata( $html, $base_url ) {
 		'images'      => array(),
 		'embeds'      => array(),
 		'canonical'   => '',
+		'site_name'   => '',
+		'type'        => '',
+		'audio'       => array(),
+		'author'      => '',
+		'published'   => '',
+		'modified'    => '',
+		'tags'        => array(),
 	);
 
 	if ( empty( $html ) ) {
@@ -1594,42 +1614,103 @@ function press_this_parse_html_metadata( $html, $base_url ) {
 
 	$xpath = new DOMXPath( $doc );
 
-	// Extract title (priority: og:title > twitter:title > <title>).
-	$og_title = $xpath->query( '//meta[@property="og:title"]/@content' );
-	if ( $og_title->length > 0 ) {
-		$metadata['title'] = $og_title->item( 0 )->nodeValue;
-	} else {
-		$twitter_title = $xpath->query( '//meta[@name="twitter:title"]/@content' );
-		if ( $twitter_title->length > 0 ) {
-			$metadata['title'] = $twitter_title->item( 0 )->nodeValue;
-		} else {
-			$title = $xpath->query( '//title' );
-			if ( $title->length > 0 ) {
-				$metadata['title'] = $title->item( 0 )->textContent;
-			}
+		// Collect meta tags into one map (property, name, or itemprop).
+		$meta_map = press_this_collect_meta_map( $xpath );
+
+		// JSON-LD data powers several fallbacks below.
+		$json_ld = press_this_extract_json_ld_metadata( $xpath );
+
+		// First value helper for a meta name in the map.
+		$first_meta = static function ( $name ) use ( $meta_map ) {
+			return isset( $meta_map[ $name ][0] ) ? $meta_map[ $name ][0] : '';
+		};
+
+		// Extract title (priority: og:title > twitter:title > JSON-LD headline > DC title > <title>).
+		$metadata['title'] = $first_meta( 'og:title' );
+	if ( '' === $metadata['title'] ) {
+		$metadata['title'] = $first_meta( 'twitter:title' );
+	}
+	if ( '' === $metadata['title'] && ! empty( $json_ld['headline'] ) ) {
+		$metadata['title'] = $json_ld['headline'];
+	}
+	if ( '' === $metadata['title'] ) {
+		$metadata['title'] = press_this_first_meta_ci( $meta_map, array( 'dc.title', 'dcterms.title', 'dc:title', 'dcterms:title' ) );
+	}
+	if ( '' === $metadata['title'] ) {
+		$title = $xpath->query( '//title' );
+		if ( $title->length > 0 ) {
+			$metadata['title'] = $title->item( 0 )->textContent;
 		}
 	}
 
-	// Extract description (priority: og:description > twitter:description > meta description).
-	$og_desc = $xpath->query( '//meta[@property="og:description"]/@content' );
-	if ( $og_desc->length > 0 ) {
-		$metadata['description'] = $og_desc->item( 0 )->nodeValue;
-	} else {
-		$twitter_desc = $xpath->query( '//meta[@name="twitter:description"]/@content' );
-		if ( $twitter_desc->length > 0 ) {
-			$metadata['description'] = $twitter_desc->item( 0 )->nodeValue;
-		} else {
-			$meta_desc = $xpath->query( '//meta[@name="description"]/@content' );
-			if ( $meta_desc->length > 0 ) {
-				$metadata['description'] = $meta_desc->item( 0 )->nodeValue;
-			}
-		}
+		// Extract description (priority: og:description > twitter:description > JSON-LD > meta description).
+		$metadata['description'] = $first_meta( 'og:description' );
+	if ( '' === $metadata['description'] ) {
+		$metadata['description'] = $first_meta( 'twitter:description' );
+	}
+	if ( '' === $metadata['description'] && ! empty( $json_ld['description'] ) ) {
+		$metadata['description'] = $json_ld['description'];
+	}
+	if ( '' === $metadata['description'] ) {
+		$metadata['description'] = $first_meta( 'description' );
 	}
 
-	// Extract og:image URLs.
-	$og_images = $xpath->query( '//meta[@property="og:image"]/@content' );
+		// Site name and Open Graph type.
+		$metadata['site_name'] = $first_meta( 'og:site_name' );
+	if ( '' === $metadata['site_name'] ) {
+		$metadata['site_name'] = $first_meta( 'application-name' );
+	}
+		$metadata['type'] = $first_meta( 'og:type' );
+
+		// Author (article/book/music subtype, then Dublin Core, citation, Parse.ly, generic).
+		$metadata['author'] = press_this_extract_author( $meta_map, $json_ld );
+
+		// Published and modified dates.
+		$metadata['published'] = $first_meta( 'article:published_time' );
+	if ( '' === $metadata['published'] ) {
+		$metadata['published'] = press_this_first_meta_ci( $meta_map, array( 'dc.date', 'dcterms.issued', 'dcterms.created', 'dc:date', 'dcterms:issued', 'dcterms:created' ) );
+	}
+	if ( '' === $metadata['published'] ) {
+		$metadata['published'] = $first_meta( 'citation_date' );
+	}
+	if ( '' === $metadata['published'] ) {
+		$metadata['published'] = $first_meta( 'parsely-pub-date' );
+	}
+	if ( '' === $metadata['published'] && ! empty( $json_ld['datePublished'] ) ) {
+		$metadata['published'] = $json_ld['datePublished'];
+	}
+		$metadata['modified'] = $first_meta( 'article:modified_time' );
+	if ( '' === $metadata['modified'] && ! empty( $json_ld['dateModified'] ) ) {
+		$metadata['modified'] = $json_ld['dateModified'];
+	}
+
+		// Tags from article:tag, keywords, or Parse.ly tags.
+		$metadata['tags'] = press_this_extract_tags( $meta_map, $first_meta );
+
+		// Extract og:image, og:image:secure_url, and Twitter image URLs.
+		$og_images = $xpath->query( '//meta[@property="og:image" or @property="og:image:secure_url"]/@content' );
 	foreach ( $og_images as $img ) {
 		$img_url = press_this_resolve_url( $img->nodeValue, $base_url );
+		if ( $img_url && ! press_this_is_filtered_image( $img_url, '', 0, 0 ) ) {
+			$metadata['images'][] = $img_url;
+		}
+	}
+		$twitter_images = $xpath->query( '//meta[@name="twitter:image" or @name="twitter:image:src" or @name="twitter:image0" or @name="twitter:image0:src"]/@content' );
+	foreach ( $twitter_images as $img ) {
+		$img_url = press_this_resolve_url( $img->nodeValue, $base_url );
+		if ( $img_url && ! press_this_is_filtered_image( $img_url, '', 0, 0 ) ) {
+			$metadata['images'][] = $img_url;
+		}
+	}
+	if ( ! empty( $json_ld['image'] ) ) {
+		$img_url = press_this_resolve_url( $json_ld['image'], $base_url );
+		if ( $img_url && ! press_this_is_filtered_image( $img_url, '', 0, 0 ) ) {
+			$metadata['images'][] = $img_url;
+		}
+	}
+		$parsely_image = $first_meta( 'parsely-image-url' );
+	if ( '' !== $parsely_image ) {
+		$img_url = press_this_resolve_url( $parsely_image, $base_url );
 		if ( $img_url && ! press_this_is_filtered_image( $img_url, '', 0, 0 ) ) {
 			$metadata['images'][] = $img_url;
 		}
@@ -1683,30 +1764,372 @@ function press_this_parse_html_metadata( $html, $base_url ) {
 		}
 	}
 
-	// Extract canonical URL.
+	// Extract audio from og:audio meta tags.
+	$og_audio_queries = array(
+		'//meta[@property="og:audio"]/@content',
+		'//meta[@property="og:audio:url"]/@content',
+		'//meta[@property="og:audio:secure_url"]/@content',
+	);
+
+	foreach ( $og_audio_queries as $query ) {
+		$og_audio = $xpath->query( $query );
+		foreach ( $og_audio as $audio ) {
+			$audio_url = esc_url( $audio->nodeValue );
+			if ( $audio_url ) {
+				$metadata['audio'][] = $audio_url;
+			}
+		}
+	}
+
+	// Extract media element sources (video/audio tags and their source children).
+	$media_elements = $xpath->query( '//video[@src or source[@src]] | //audio[@src or source[@src]]' );
+	foreach ( $media_elements as $element ) {
+		$is_audio = 'audio' === strtolower( $element->tagName );
+		$src      = $element->getAttribute( 'src' );
+		if ( ! $src ) {
+			$source = $xpath->query( 'source[@src]', $element );
+			if ( $source->length > 0 ) {
+				$src = $source->item( 0 )->getAttribute( 'src' );
+			}
+		}
+		if ( ! $src ) {
+			continue;
+		}
+		$media_url = press_this_resolve_url( $src, $base_url );
+		if ( ! $media_url ) {
+			continue;
+		}
+		if ( $is_audio ) {
+			$metadata['audio'][] = $media_url;
+		} else {
+			$metadata['embeds'][] = $media_url;
+		}
+	}
+
+	// Extract canonical URL (link rel > og:url > twitter:url > JSON-LD).
 	$canonical = $xpath->query( '//link[@rel="canonical"]/@href' );
 	if ( $canonical->length > 0 ) {
 		$metadata['canonical'] = esc_url( $canonical->item( 0 )->nodeValue );
+	}
+	if ( '' === $metadata['canonical'] ) {
+		$metadata['canonical'] = esc_url( $first_meta( 'og:url' ) );
+	}
+	if ( '' === $metadata['canonical'] ) {
+		$metadata['canonical'] = esc_url( $first_meta( 'twitter:url' ) );
+	}
+	if ( '' === $metadata['canonical'] && ! empty( $json_ld['canonical'] ) ) {
+		$metadata['canonical'] = esc_url( $json_ld['canonical'] );
 	}
 
 	// Deduplicate arrays.
 	$metadata['images'] = array_values( array_unique( $metadata['images'] ) );
 	$metadata['embeds'] = array_values( array_unique( $metadata['embeds'] ) );
+	$metadata['audio']  = array_values( array_unique( $metadata['audio'] ) );
+	$metadata['tags']   = array_values( array_unique( $metadata['tags'] ) );
 
-	// Apply array limits (50 images, 20 embeds).
+	// Apply array limits (50 images, 20 embeds, 10 audio, 20 tags).
 	$metadata['images'] = array_slice( $metadata['images'], 0, 50 );
 	$metadata['embeds'] = array_slice( $metadata['embeds'], 0, 20 );
+	$metadata['audio']  = array_slice( $metadata['audio'], 0, 10 );
+	$metadata['tags']   = array_slice( $metadata['tags'], 0, 20 );
 
 	// Sanitize text fields.
 	$metadata['title']       = sanitize_text_field( $metadata['title'] );
 	$metadata['description'] = sanitize_text_field( $metadata['description'] );
+	$metadata['site_name']   = sanitize_text_field( $metadata['site_name'] );
+	$metadata['type']        = sanitize_text_field( $metadata['type'] );
+	$metadata['author']      = sanitize_text_field( $metadata['author'] );
+	$metadata['published']   = sanitize_text_field( $metadata['published'] );
+	$metadata['modified']    = sanitize_text_field( $metadata['modified'] );
+
+	$clean_tags = array();
+	foreach ( $metadata['tags'] as $tag ) {
+		$tag = sanitize_text_field( $tag );
+		if ( '' !== $tag ) {
+			$clean_tags[] = $tag;
+		}
+	}
+	$metadata['tags'] = $clean_tags;
 
 	// URLs are already escaped via esc_url() during extraction.
 	// Apply additional sanitization for safety.
-	$metadata['images'] = array_map( 'esc_url', $metadata['images'] );
-	$metadata['embeds'] = array_map( 'esc_url', $metadata['embeds'] );
+	$metadata['images']    = array_map( 'esc_url', $metadata['images'] );
+	$metadata['embeds']    = array_map( 'esc_url', $metadata['embeds'] );
+	$metadata['audio']     = array_map( 'esc_url', $metadata['audio'] );
+	$metadata['canonical'] = esc_url( $metadata['canonical'] );
 
 	// phpcs:enable WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase
 
 	return $metadata;
+}
+
+/**
+ * Collect meta tag values into a map keyed by lowercase meta name.
+ *
+ * @since next
+ *
+ * @param DOMXPath $xpath XPath query object for the document.
+ * @return array Map of meta name => list of content values.
+ */
+function press_this_collect_meta_map( $xpath ) {
+	$map = array();
+
+	$tags = $xpath->query( '//meta[(@name or @property or @itemprop) and @content]' );
+	foreach ( $tags as $tag ) {
+		$name = $tag->getAttribute( 'property' );
+		if ( '' === $name ) {
+			$name = $tag->getAttribute( 'name' );
+		}
+		if ( '' === $name ) {
+			$name = $tag->getAttribute( 'itemprop' );
+		}
+		$name = strtolower( trim( $name ) );
+
+		if ( '' === $name || strlen( $name ) > 200 ) {
+			continue;
+		}
+
+		// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM API uses camelCase properties.
+		$value = trim( $tag->getAttribute( 'content' ) );
+		if ( '' === $value ) {
+			continue;
+		}
+
+		if ( ! isset( $map[ $name ] ) ) {
+			$map[ $name ] = array();
+		}
+		$map[ $name ][] = $value;
+	}
+
+	return $map;
+}
+
+/**
+ * Return the first non-empty value for any of the given names in the meta map (case-insensitive keys).
+ *
+ * @since next
+ *
+ * @param array $meta_map Map of meta name => list of values.
+ * @param array $names    Candidate meta names.
+ * @return string First value found, or empty string.
+ */
+function press_this_first_meta_ci( $meta_map, $names ) {
+	foreach ( $names as $name ) {
+		$key = strtolower( $name );
+		if ( ! empty( $meta_map[ $key ][0] ) ) {
+			return $meta_map[ $key ][0];
+		}
+	}
+	return '';
+}
+
+/**
+ * Extract author name from meta map and JSON-LD data.
+ *
+ * Priority: article:author > book:author > music:musician > DC creator >
+ * citation_author > parsely-author > author > JSON-LD author.
+ *
+ * @since next
+ *
+ * @param array $meta_map Map of meta name => list of values.
+ * @param array $json_ld  JSON-LD extracted data.
+ * @return string Author name, or empty string.
+ */
+function press_this_extract_author( $meta_map, $json_ld ) {
+	$first = static function ( $name ) use ( $meta_map ) {
+		$key = strtolower( $name );
+		return isset( $meta_map[ $key ][0] ) ? $meta_map[ $key ][0] : '';
+	};
+
+	$author = $first( 'article:author' );
+	if ( '' === $author ) {
+		$author = $first( 'book:author' );
+	}
+	if ( '' === $author ) {
+		$author = $first( 'music:musician' );
+	}
+	if ( '' === $author ) {
+		$author = press_this_first_meta_ci( $meta_map, array( 'dc.creator', 'dcterms.creator', 'dc:creator', 'dcterms:creator' ) );
+	}
+	if ( '' === $author ) {
+		$author = $first( 'citation_author' );
+	}
+	if ( '' === $author ) {
+		$author = $first( 'parsely-author' );
+	}
+	if ( '' === $author ) {
+		$author = $first( 'author' );
+	}
+	if ( '' === $author && ! empty( $json_ld['author'] ) ) {
+		$author = $json_ld['author'];
+	}
+
+	return $author;
+}
+
+/**
+ * Extract tags from article:tag, keywords, or Parse.ly tags.
+ *
+ * @since next
+ *
+ * @param array    $meta_map   Map of meta name => list of values.
+ * @param callable $first_meta Closure returning the first value for a meta name.
+ * @return array List of tag strings.
+ */
+function press_this_extract_tags( $meta_map, $first_meta ) {
+	$raw_lists = array();
+
+	if ( ! empty( $meta_map['article:tag'] ) ) {
+		$raw_lists[] = $meta_map['article:tag'];
+	}
+
+	$keywords = $first_meta( 'keywords' );
+	if ( '' !== $keywords ) {
+		$raw_lists[] = array( $keywords );
+	}
+
+	$parsely_tags = $first_meta( 'parsely-tags' );
+	if ( '' !== $parsely_tags ) {
+		$raw_lists[] = array( $parsely_tags );
+	}
+
+	$tags = array();
+	foreach ( $raw_lists as $list ) {
+		foreach ( $list as $item ) {
+			foreach ( explode( ',', $item ) as $part ) {
+				$part = trim( $part );
+				if ( '' !== $part ) {
+					$tags[] = $part;
+				}
+			}
+		}
+	}
+
+	return array_values( array_unique( $tags ) );
+}
+
+/**
+ * Extract minimal metadata from JSON-LD scripts.
+ *
+ * Reads Article, NewsArticle, BlogPosting, and WebPage items (including
+ *
+ * @graph entries) for headline, description, image, canonical URL, author,
+ * and publication dates. First non-empty value wins per field.
+ *
+ * @since next
+ *
+ * @param DOMXPath $xpath XPath query object for the document.
+ * @return array Extracted JSON-LD fields.
+ */
+function press_this_extract_json_ld_metadata( $xpath ) {
+	$result = array(
+		'headline'      => '',
+		'description'   => '',
+		'image'         => '',
+		'canonical'     => '',
+		'author'        => '',
+		'datePublished' => '',
+		'dateModified'  => '',
+	);
+
+	$scripts = $xpath->query( '//script[@type="application/ld+json"]' );
+	if ( 0 === $scripts->length ) {
+		return $result;
+	}
+
+	$count = 0;
+	foreach ( $scripts as $script ) {
+		if ( $count >= 10 ) {
+			break;
+		}
+		++$count;
+
+		// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM API uses camelCase properties.
+		$decoded = json_decode( trim( $script->textContent ), true );
+		if ( ! is_array( $decoded ) ) {
+			continue;
+		}
+
+		$items = array();
+		if ( isset( $decoded['@graph'] ) && is_array( $decoded['@graph'] ) ) {
+			$items = $decoded['@graph'];
+		} elseif ( isset( $decoded[0] ) ) {
+			$items = $decoded;
+		} else {
+			$items = array( $decoded );
+		}
+
+		foreach ( $items as $item ) {
+			if ( ! is_array( $item ) || empty( $item['@type'] ) ) {
+				continue;
+			}
+
+			$types   = is_array( $item['@type'] ) ? $item['@type'] : array( $item['@type'] );
+			$is_page = false;
+			foreach ( $types as $type ) {
+				if ( in_array( $type, array( 'Article', 'NewsArticle', 'BlogPosting', 'WebPage' ), true ) ) {
+					$is_page = true;
+					break;
+				}
+			}
+			if ( ! $is_page ) {
+				continue;
+			}
+
+			if ( '' === $result['headline'] && ! empty( $item['headline'] ) && is_string( $item['headline'] ) ) {
+				$result['headline'] = $item['headline'];
+			}
+			if ( '' === $result['description'] && ! empty( $item['description'] ) && is_string( $item['description'] ) ) {
+				$result['description'] = $item['description'];
+			}
+
+			if ( '' === $result['image'] && ! empty( $item['image'] ) ) {
+				$image = $item['image'];
+				if ( is_string( $image ) ) {
+					$result['image'] = $image;
+				} elseif ( is_array( $image ) && ! empty( $image['url'] ) && is_string( $image['url'] ) ) {
+					$result['image'] = $image['url'];
+				} elseif ( is_array( $image ) && ! empty( $image[0] ) ) {
+					$first_image = $image[0];
+					if ( is_string( $first_image ) ) {
+						$result['image'] = $first_image;
+					} elseif ( is_array( $first_image ) && ! empty( $first_image['url'] ) && is_string( $first_image['url'] ) ) {
+						$result['image'] = $first_image['url'];
+					}
+				}
+			}
+
+			if ( '' === $result['canonical'] && ! empty( $item['mainEntityOfPage'] ) ) {
+				$page = $item['mainEntityOfPage'];
+				if ( is_string( $page ) ) {
+					$result['canonical'] = $page;
+				} elseif ( is_array( $page ) && ! empty( $page['@id'] ) && is_string( $page['@id'] ) ) {
+					$result['canonical'] = $page['@id'];
+				}
+			}
+
+			if ( '' === $result['author'] && ! empty( $item['author'] ) ) {
+				$author = $item['author'];
+				if ( is_string( $author ) ) {
+					$result['author'] = $author;
+				} elseif ( is_array( $author ) ) {
+					$first_author = isset( $author[0] ) ? $author[0] : $author;
+					if ( is_string( $first_author ) ) {
+						$result['author'] = $first_author;
+					} elseif ( is_array( $first_author ) && ! empty( $first_author['name'] ) && is_string( $first_author['name'] ) ) {
+						$result['author'] = $first_author['name'];
+					}
+				}
+			}
+
+			if ( '' === $result['datePublished'] && ! empty( $item['datePublished'] ) && is_string( $item['datePublished'] ) ) {
+				$result['datePublished'] = $item['datePublished'];
+			}
+			if ( '' === $result['dateModified'] && ! empty( $item['dateModified'] ) && is_string( $item['dateModified'] ) ) {
+				$result['dateModified'] = $item['dateModified'];
+			}
+		}
+	}
+
+	return $result;
 }

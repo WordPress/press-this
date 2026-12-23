@@ -417,6 +417,80 @@ class Test_WP_Press_This_Plugin_Extended extends BaseTestCase {
 		$this->assertEquals( 'php,testing,wordpress', $result['_meta']['keywords'] );
 	}
 
+	/**
+	 * Test process_meta_entry keeps og:url as meta, not as an embed.
+	 */
+	public function test_process_meta_entry_og_url_kept_as_meta() {
+		$data   = array();
+		$result = $this->invoke_private( 'process_meta_entry', array( 'og:url', 'https://example.com/page', $data ) );
+		$this->assertEquals( 'https://example.com/page', $result['_meta']['og:url'] );
+		$this->assertArrayNotHasKey( '_embeds', $result );
+	}
+
+	/**
+	 * Test process_meta_entry routes og:audio to _audio.
+	 */
+	public function test_process_meta_entry_og_audio() {
+		$data   = array();
+		$result = $this->invoke_private( 'process_meta_entry', array( 'og:audio', 'https://example.com/episode.mp3', $data ) );
+		$this->assertNotEmpty( $result['_audio'] );
+		$this->assertEquals( 'https://example.com/episode.mp3', $result['_audio'][0] );
+	}
+
+	/**
+	 * Test process_meta_entry preserves og:type and article metadata.
+	 */
+	public function test_process_meta_entry_preserves_type_and_article_meta() {
+		$data   = array();
+		$result = $this->invoke_private( 'process_meta_entry', array( 'og:type', 'article', $data ) );
+		$this->assertEquals( 'article', $result['_meta']['og:type'] );
+
+		$result = $this->invoke_private( 'process_meta_entry', array( 'article:author', 'Jane Doe', $result ) );
+		$this->assertEquals( 'Jane Doe', $result['_meta']['article:author'] );
+
+		$result = $this->invoke_private( 'process_meta_entry', array( 'application-name', 'Example App', $result ) );
+		$this->assertEquals( 'Example App', $result['_meta']['application-name'] );
+	}
+
+	/**
+	 * Test get_audio returns deduplicated audio URLs.
+	 */
+	public function test_get_audio_dedupes() {
+		$data = array(
+			'_audio' => array(
+				'https://example.com/a.mp3',
+				'https://example.com/a.mp3',
+				'javascript:alert(1)',
+			),
+		);
+
+		$result = $this->plugin->get_audio( $data );
+		$this->assertCount( 1, $result );
+		$this->assertEquals( 'https://example.com/a.mp3', $result[0] );
+	}
+
+	/**
+	 * Test get_source_author reads article:author from meta.
+	 */
+	public function test_get_source_author_from_meta() {
+		$data = array(
+			'_meta' => array( 'article:author' => 'Jane Doe' ),
+		);
+
+		$this->assertEquals( 'Jane Doe', $this->plugin->get_source_author( $data ) );
+	}
+
+	/**
+	 * Test get_source_author falls back to JSON-LD author.
+	 */
+	public function test_get_source_author_jsonld_fallback() {
+		$data = array(
+			'_jsonld' => array( 'author' => 'LD Author' ),
+		);
+
+		$this->assertEquals( 'LD Author', $this->plugin->get_source_author( $data ) );
+	}
+
 	// ---- get_embeds ----
 
 	/**
