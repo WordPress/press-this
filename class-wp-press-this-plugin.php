@@ -1318,7 +1318,8 @@ class WP_Press_This_Plugin {
 	 *       } );
 	 *
 	 * - `press_this_default_post_format`: Set fallback when detection finds nothing.
-	 *   No arguments - works identically in PHP and JavaScript contexts.
+	 *   Receives the validated stored default format setting. Return a
+	 *   different supported format to replace it, or empty to clear it.
 	 *   Applied in JS after both PHP and JS detection have run.
 	 *
 	 *       // Use 'link' format when no specific format is detected
@@ -1442,6 +1443,8 @@ class WP_Press_This_Plugin {
 			'ajaxUrl'              => admin_url( 'admin-ajax.php' ),
 			'supportedPostFormats' => $post_formats,
 			'suggestedPostFormat'  => $this->get_suggested_post_format( $data ),
+			'postFormatOverride'   => apply_filters( 'press_this_post_format_override', '' ),
+			'postFormatDefault'    => press_this_get_default_post_format(),
 			'canPublish'           => current_user_can( 'publish_posts' ),
 			'canUploadFiles'       => current_user_can( 'upload_files' ),
 		);
@@ -1633,7 +1636,7 @@ class WP_Press_This_Plugin {
 			 *
 			 * @param string $default_format Empty string by default (standard format).
 			 */
-			'postFormatDefault'   => apply_filters( 'press_this_default_post_format', '' ),
+			'postFormatDefault'   => press_this_get_default_post_format(),
 
 			// Categories data.
 			'categories'          => $categories_data,

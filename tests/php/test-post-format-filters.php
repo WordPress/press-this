@@ -20,6 +20,13 @@ class Test_Post_Format_Filters extends BaseTestCase {
 	protected $plugin;
 
 	/**
+	 * Original option value, restored after each test.
+	 *
+	 * @var mixed
+	 */
+	protected $original_option;
+
+	/**
 	 * Set up before each test.
 	 */
 	public function set_up() {
@@ -29,6 +36,10 @@ class Test_Post_Format_Filters extends BaseTestCase {
 		require_once dirname( dirname( __DIR__ ) ) . '/class-wp-press-this-plugin.php';
 
 		$this->plugin = new WP_Press_This_Plugin();
+
+		$this->original_option = get_option( 'press_this_default_post_format' );
+		delete_option( 'press_this_default_post_format' );
+		add_theme_support( 'post-formats', array( 'aside', 'image', 'link', 'quote', 'status', 'video' ) );
 
 		// Remove any existing filters from previous tests.
 		remove_all_filters( 'press_this_post_format_override' );
@@ -46,6 +57,11 @@ class Test_Post_Format_Filters extends BaseTestCase {
 		remove_all_filters( 'press_this_post_format_override' );
 		remove_all_filters( 'press_this_default_post_format' );
 		remove_all_filters( 'press_this_post_format_suggestion' );
+
+		delete_option( 'press_this_default_post_format' );
+		if ( false !== $this->original_option ) {
+			update_option( 'press_this_default_post_format', $this->original_option );
+		}
 	}
 
 	/**
@@ -335,6 +351,73 @@ class Test_Post_Format_Filters extends BaseTestCase {
 	 *
 	 * @covers WP_Press_This_Plugin::get_suggested_post_format
 	 */
+	public function test_sanitize_default_post_format_keeps_supported_format() {
+		$this->assertEquals( 'link', press_this_sanitize_default_post_format( 'link' ) );
+	}
+
+	public function test_sanitize_default_post_format_clears_unsupported_format() {
+		$this->assertEquals( '', press_this_sanitize_default_post_format( 'chat' ) );
+		$this->assertEquals( '', press_this_sanitize_default_post_format( 'not-a-real-format' ) );
+	}
+
+	public function test_sanitize_default_post_format_keeps_empty_for_standard() {
+		$this->assertEquals( '', press_this_sanitize_default_post_format( '' ) );
+	}
+
+	/**
+	 * Test: Stored default format is returned by the getter.
+	 */
+	public function test_get_default_post_format_returns_stored_option() {
+		update_option( 'press_this_default_post_format', 'quote' );
+
+		$this->assertEquals( 'quote', press_this_get_default_post_format() );
+	}
+
+	/**
+	 * Test: Stored format no longer supported after a theme switch is cleared on read.
+	 */
+	public function test_get_default_post_format_revalidates_stored_option_after_theme_switch() {
+		update_option( 'press_this_default_post_format', 'video' );
+		add_theme_support( 'post-formats', array( 'aside', 'link' ) );
+
+		$this->assertEquals( '', press_this_get_default_post_format() );
+	}
+
+	/**
+	 * Test: Filter can replace the stored default format.
+	 */
+	public function test_get_default_post_format_filter_can_replace_stored_option() {
+		update_option( 'press_this_default_post_format', 'quote' );
+
+		$received = null;
+		add_filter(
+			'press_this_default_post_format',
+			function ( $format ) use ( &$received ) {
+				$received = $format;
+				return 'link';
+			}
+		);
+
+		$this->assertEquals( 'link', press_this_get_default_post_format() );
+		$this->assertEquals( 'quote', $received );
+	}
+
+	/**
+	 * Test: Filter can clear the stored default format.
+	 */
+	public function test_get_default_post_format_filter_can_clear_stored_option() {
+		update_option( 'press_this_default_post_format', 'quote' );
+
+		add_filter(
+			'press_this_default_post_format',
+			function () {
+				return '';
+			}
+		);
+
+		$this->assertEquals( '', press_this_get_default_post_format() );
+	}
+
 	public function test_priority_video_wins_over_quote() {
 		$data = array(
 			'u'       => 'https://www.youtube.com/watch?v=test123',

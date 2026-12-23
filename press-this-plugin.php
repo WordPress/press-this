@@ -95,6 +95,9 @@ add_filter( 'pre_http_request', 'press_this_validate_http_request_ip', 10, 3 );
 // Register Tools page integration.
 add_action( 'tool_box', 'press_this_tool_box' );
 
+// Register the default post format setting.
+add_action( 'admin_init', 'press_this_register_default_post_format_setting' );
+
 // Load text domain for translations.
 add_action( 'init', 'press_this_load_textdomain' );
 
@@ -815,6 +818,92 @@ function press_this_rest_sideload_image( $request ) {
 }
 
 /**
+ * Get the supported post format slugs for the 'post' post type.
+ *
+ * @since 2.2.0
+ *
+ * @return string[] List of supported post format slugs.
+ */
+function press_this_get_supported_post_formats() {
+	$formats = array();
+	if ( current_theme_supports( 'post-formats' ) && post_type_supports( 'post', 'post-formats' ) ) {
+		$theme_formats = get_theme_support( 'post-formats' );
+		if ( isset( $theme_formats[0] ) && is_array( $theme_formats[0] ) ) {
+			$formats = array_values( array_filter( array_map( 'sanitize_key', $theme_formats[0] ) ) );
+		}
+	}
+	return $formats;
+}
+
+/**
+ * Validate a post format value against theme support.
+ *
+ * @since 2.2.0
+ *
+ * @param string $format Post format slug, or empty string for standard.
+ * @return string The format if supported, empty string otherwise.
+ */
+function press_this_sanitize_default_post_format( $format ) {
+	$format = sanitize_key( (string) $format );
+	if ( '' === $format ) {
+		return '';
+	}
+	if ( in_array( $format, press_this_get_supported_post_formats(), true ) ) {
+		return $format;
+	}
+	return '';
+}
+
+/**
+ * Register the default post format setting.
+ *
+ * @since 2.2.0
+ */
+function press_this_register_default_post_format_setting() {
+	register_setting(
+		'press_this_general',
+		'press_this_default_post_format',
+		array(
+			'type'              => 'string',
+			'default'           => '',
+			'sanitize_callback' => 'press_this_sanitize_default_post_format',
+		)
+	);
+}
+
+/**
+ * Get the effective default post format for Press This.
+ *
+ * Reads the stored option, re-validates it against current theme support,
+ * then passes it through the press_this_default_post_format filter so
+ * developers can replace or clear the setting.
+ *
+ * @since 2.2.0
+ *
+ * @return string Post format slug, or empty string for standard.
+ */
+function press_this_get_default_post_format() {
+	$stored = press_this_sanitize_default_post_format( get_option( 'press_this_default_post_format', '' ) );
+
+	/**
+	 * Filters the default post format used when Press This finds no match.
+	 *
+	 * Applied after both PHP and JS detection have run and found nothing.
+	 * The filter receives the validated stored option value, so returning
+	 * a different supported format replaces the setting and returning an
+	 * empty string clears it. Callbacks should return a format slug the
+	 * theme supports, or an empty string for standard.
+	 *
+	 * @since 2.0.1
+	 *
+	 * @param string $default_format Validated stored option, or empty string.
+	 */
+	return press_this_sanitize_default_post_format(
+		(string) apply_filters( 'press_this_default_post_format', $stored )
+	);
+}
+
+/**
  * Adds metabox on wp-admin/tools.php
  *
  * @since 1.0.0
@@ -884,8 +973,30 @@ function press_this_tool_box() {
 					});
 				});
 				</script>
-			</form>
-		</div>
+				</form>
+
+				<?php if ( current_user_can( 'manage_options' ) ) : ?>
+					<form method="post" action="<?php echo esc_url( admin_url( 'options.php' ) ); ?>">
+						<?php settings_fields( 'press_this_general' ); ?>
+						<h3><?php esc_html_e( 'Default post format', 'press-this' ); ?></h3>
+						<p class="description">
+							<?php esc_html_e( 'Used when Press This does not suggest a format for the content. Smart suggestions still win when content matches.', 'press-this' ); ?>
+						</p>
+						<p>
+							<label for="press-this-default-post-format"><?php esc_html_e( 'Default format', 'press-this' ); ?></label><br>
+							<select name="press_this_default_post_format" id="press-this-default-post-format">
+								<option value="" <?php selected( press_this_get_default_post_format(), '' ); ?>><?php esc_html_e( 'Standard', 'press-this' ); ?></option>
+								<?php foreach ( press_this_get_supported_post_formats() as $format_slug ) : ?>
+									<option value="<?php echo esc_attr( $format_slug ); ?>" <?php selected( press_this_get_default_post_format(), $format_slug ); ?>>
+										<?php echo esc_html( get_post_format_string( $format_slug ) ); ?>
+									</option>
+								<?php endforeach; ?>
+							</select>
+						</p>
+						<p><input type="submit" class="button button-primary" value="<?php esc_attr_e( 'Save default format', 'press-this' ); ?>"></p>
+					</form>
+				<?php endif; ?>
+			</div>
 		<?php
 	}
 }
