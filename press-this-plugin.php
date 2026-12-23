@@ -556,9 +556,9 @@ function press_this_rest_save_post( $request ) {
 	}
 
 	// Handle custom post meta fields registered from PHP.
-	$meta_values     = $request->get_param( 'meta' );
-	$meta_fields     = press_this_get_editor_meta_fields( $post_id );
-	$meta_to_delete  = array();
+	$meta_values    = $request->get_param( 'meta' );
+	$meta_fields    = press_this_get_editor_meta_fields( $post_id );
+	$meta_to_delete = array();
 	if ( is_array( $meta_values ) && ! empty( $meta_fields ) ) {
 		foreach ( $meta_values as $meta_key => $meta_value ) {
 			if ( ! isset( $meta_fields[ $meta_key ] ) ) {
