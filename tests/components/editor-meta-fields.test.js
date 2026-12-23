@@ -71,7 +71,13 @@ describe( 'Editor Meta Fields', () => {
 			const saveHandler = editorContent.slice(
 				editorContent.indexOf( 'const handleSave' )
 			);
-			expect( saveHandler ).toContain( 'metaValues,' );
+			// Scope the check to the dependency array that closes the
+			// useCallback call, not the whole handler body.
+			const depsStart = saveHandler.lastIndexOf( '\n\t\t[\n' );
+			const depsEnd = saveHandler.indexOf( '\n\t\t]', depsStart );
+			const deps = saveHandler.slice( depsStart, depsEnd );
+			expect( depsStart ).toBeGreaterThan( -1 );
+			expect( deps ).toContain( 'metaValues' );
 		} );
 	} );
 } );

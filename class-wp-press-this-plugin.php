@@ -190,6 +190,11 @@ class WP_Press_This_Plugin {
 					continue;
 				}
 
+				// Verify the taxonomy is registered to this post type.
+				if ( ! is_object_in_taxonomy( $post_type, $tax ) ) {
+					continue;
+				}
+
 				// Sanitize terms based on taxonomy type.
 				if ( is_taxonomy_hierarchical( $tax ) ) {
 					// Hierarchical taxonomies use term IDs (integers).
@@ -207,8 +212,10 @@ class WP_Press_This_Plugin {
 			}
 		}
 
-		// Allow clearing terms: an explicitly submitted empty list stays in
-		// tax_input so wp_update_post() removes existing assignments.
+		// Collect explicitly submitted empty taxonomy lists. They are
+		// applied after the post update below so taxonomies with a default
+		// term really clear. Non-empty lists stay in tax_input above.
+		$taxonomies_to_clear = array();
 		// phpcs:disable WordPress.Security.NonceVerification.Missing -- Nonce verified above.
 		if ( isset( $_POST['tax_input'] ) && is_array( $_POST['tax_input'] ) ) { // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
 			foreach ( (array) $_POST['tax_input'] as $tax => $terms ) {
@@ -216,10 +223,7 @@ class WP_Press_This_Plugin {
 				if ( $tax && is_array( $terms ) && empty( $terms ) ) {
 					$tax_object = get_taxonomy( $tax );
 					if ( $tax_object && is_object_in_taxonomy( $post_type, $tax ) && current_user_can( $tax_object->cap->assign_terms ) ) {
-						if ( ! isset( $post_data['tax_input'] ) ) {
-							$post_data['tax_input'] = array();
-						}
-						$post_data['tax_input'][ $tax ] = array();
+						$taxonomies_to_clear[] = $tax;
 					}
 				}
 			}
@@ -234,7 +238,9 @@ class WP_Press_This_Plugin {
 				if ( ! isset( $meta_fields[ $meta_key ] ) || ! is_scalar( $meta_value ) ) {
 					continue;
 				}
-				$meta_value = sanitize_text_field( (string) $meta_value );
+				$meta_value = 'textarea' === $meta_fields[ $meta_key ]['type']
+					? sanitize_textarea_field( (string) $meta_value )
+					: sanitize_text_field( (string) $meta_value );
 				if ( '' === $meta_value ) {
 					// Empty value removes the meta key (applied after the update below).
 					$meta_to_delete[] = $meta_key;
@@ -242,8 +248,9 @@ class WP_Press_This_Plugin {
 					if ( ! isset( $post_data['meta_input'] ) ) {
 						$post_data['meta_input'] = array();
 					}
-					$post_data['meta_input'][ $meta_key ] = $meta_value;
+					$post_data['meta_input'][ $meta_key ] = wp_slash( $meta_value );
 				}
+				// (line breaks preserved via sanitize_textarea_field above)
 			}
 		}
 		// phpcs:enable WordPress.Security.NonceVerification.Missing
@@ -285,19 +292,28 @@ class WP_Press_This_Plugin {
 		if ( is_wp_error( $updated ) ) {
 			wp_send_json_error( array( 'errorMessage' => $updated->get_error_message() ) );
 		} else {
-			// Apply meta deletions queued from empty editor field values.
+			// Apply explicitly cleared taxonomies. Doing this after the
+			// update makes empty lists clear even for taxonomies that
+			// have a default term configured.
+			foreach ( $taxonomies_to_clear as $taxonomy ) {
+				if ( ! isset( $post_data['tax_input'][ $taxonomy ] ) ) {
+					if ( ! isset( $post_data['tax_input'] ) ) {
+						$post_data['tax_input'] = array();
+					}
+					$post_data['tax_input'][ $taxonomy ] = array();
+				}
+				wp_set_post_terms( $post_id, array(), $taxonomy );
+			}
+
+			// Apply meta deletions queued from empty editor field values,
+			// unless the press_this_save_post filter supplied a replacement.
 			foreach ( $meta_to_delete as $meta_key ) {
+				if ( isset( $post_data['meta_input'][ $meta_key ] ) ) {
+					continue;
+				}
 				delete_post_meta( $post_id, $meta_key );
 			}
-			/**
-			 * Fires after a Press This post has been saved.
-			 *
-			 * @since NEXT
-			 *
-			 * @param int   $post_id   Post ID.
-			 * @param array $post_data The post data that was saved.
-			 */
-			do_action( 'press_this_after_save_post', $post_id, $post_data );
+
 			if ( isset( $post_data['post_format'] ) ) {
 				if ( current_theme_supports( 'post-formats', $post_data['post_format'] ) ) {
 					set_post_format( $post_id, $post_data['post_format'] );
@@ -305,6 +321,16 @@ class WP_Press_This_Plugin {
 					set_post_format( $post_id, false );
 				}
 			}
+
+			/**
+			 * Fires after a Press This post has been saved.
+			 *
+			 * @since NEXT
+			 *
+			 * @param int   $post_id   Post ID.
+			 * @param array $post_data The post data about to be saved.
+			 */
+			do_action( 'press_this_after_save_post', $post_id, $post_data );
 
 			$force_redirect = false;
 

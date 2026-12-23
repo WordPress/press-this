@@ -151,6 +151,80 @@ class Test_Press_This_Editor_Extensions extends BaseTestCase {
 	}
 
 	/**
+	 * Test that textarea meta values keep line breaks.
+	 */
+	public function test_rest_save_preserves_textarea_line_breaks() {
+		$request = new WP_REST_Request( 'POST', '/press-this/v1/save' );
+		$request->set_param( 'post_id', $this->test_post_id );
+		$request->set_param( 'title', 'Meta Post' );
+		$request->set_param( 'content', '<p>Content</p>' );
+		$request->set_param( 'meta', array( 'pt_summary' => "First line\nSecond line" ) );
+
+		press_this_rest_save_post( $request );
+
+		$this->assertSame( "First line\nSecond line", get_post_meta( $this->test_post_id, 'pt_summary', true ) );
+	}
+
+	/**
+	 * Test that backslashes survive in saved meta values.
+	 */
+	public function test_rest_save_preserves_backslashes() {
+		$request = new WP_REST_Request( 'POST', '/press-this/v1/save' );
+		$request->set_param( 'post_id', $this->test_post_id );
+		$request->set_param( 'title', 'Meta Post' );
+		$request->set_param( 'content', '<p>Content</p>' );
+		$request->set_param( 'meta', array( 'pt_source_note' => 'C:\notes' ) );
+
+		press_this_rest_save_post( $request );
+
+		$this->assertSame( 'C:\notes', get_post_meta( $this->test_post_id, 'pt_source_note', true ) );
+	}
+
+	/**
+	 * Test that protected meta keys are never offered as editor fields.
+	 */
+	public function test_protected_meta_keys_are_not_offered() {
+		add_filter(
+			'press_this_editor_meta_fields',
+			function ( $fields ) {
+				$fields['_thumbnail_id'] = 'Thumbnail';
+				return $fields;
+			}
+		);
+
+		$fields = press_this_get_editor_meta_fields( $this->test_post_id );
+
+		$this->assertArrayNotHasKey( '_thumbnail_id', $fields );
+	}
+
+	/**
+	 * Test that a value from press_this_save_post wins over a queued deletion.
+	 */
+	public function test_save_filter_value_wins_over_meta_deletion() {
+		update_post_meta( $this->test_post_id, 'pt_source_note', 'Existing' );
+
+		add_filter(
+			'press_this_save_post',
+			function ( $post_data ) {
+				$post_data['meta_input']['pt_source_note'] = 'From filter';
+				return $post_data;
+			}
+		);
+
+		$request = new WP_REST_Request( 'POST', '/press-this/v1/save' );
+		$request->set_param( 'post_id', $this->test_post_id );
+		$request->set_param( 'title', 'Meta Post' );
+		$request->set_param( 'content', '<p>Content</p>' );
+		$request->set_param( 'meta', array( 'pt_source_note' => '' ) );
+
+		press_this_rest_save_post( $request );
+
+		$this->assertSame( 'From filter', get_post_meta( $this->test_post_id, 'pt_source_note', true ) );
+
+		remove_all_filters( 'press_this_save_post' );
+	}
+
+	/**
 	 * Test that REST save ignores unregistered meta keys.
 	 */
 	public function test_rest_save_ignores_unregistered_meta() {
@@ -231,6 +305,67 @@ class Test_Press_This_Editor_Extensions extends BaseTestCase {
 		);
 
 		$this->assertSame( array(), $validated );
+	}
+
+	/**
+	 * Test that only invalid hierarchical values do not clear existing terms.
+	 */
+	public function test_rest_save_invalid_term_ids_do_not_clear() {
+		$term    = wp_insert_term( 'Drama', 'pt-genre' );
+		$term_id = is_wp_error( $term ) ? (int) $term->get_error_data()['term_id'] : (int) $term['term_id'];
+		wp_set_post_terms( $this->test_post_id, array( $term_id ), 'pt-genre' );
+
+		$request = new WP_REST_Request( 'POST', '/press-this/v1/save' );
+		$request->set_param( 'post_id', $this->test_post_id );
+		$request->set_param( 'title', 'Taxonomy Post' );
+		$request->set_param( 'content', '<p>Content</p>' );
+		$request->set_param( 'tax_input', array( 'pt-genre' => array( 0, 'abc' ) ) );
+
+		press_this_rest_save_post( $request );
+
+		$assigned = wp_get_post_terms( $this->test_post_id, 'pt-genre', array( 'fields' => 'ids' ) );
+		$this->assertContains( $term_id, array_map( 'intval', $assigned ) );
+	}
+
+	/**
+	 * Test that an empty tax_input list clears terms even when the
+	 * taxonomy has a default term configured.
+	 */
+	public function test_rest_save_empty_tax_input_clears_despite_default_term() {
+		register_taxonomy(
+			'pt-genre-default',
+			'post',
+			array(
+				'label'        => 'Genre defaults',
+				'hierarchical' => true,
+				'show_ui'      => true,
+				'default_term' => array(
+					'name' => 'Unsorted',
+					'slug' => 'unsorted',
+				),
+				'capabilities' => array(
+					'assign_terms' => 'edit_posts',
+				),
+			)
+		);
+
+		$default = get_term_by( 'slug', 'unsorted', 'pt-genre-default' );
+		$term    = wp_insert_term( 'Essay', 'pt-genre-default' );
+		$term_id = is_wp_error( $term ) ? (int) $term->get_error_data()['term_id'] : (int) $term['term_id'];
+		wp_set_post_terms( $this->test_post_id, array( $term_id ), 'pt-genre-default' );
+
+		$request = new WP_REST_Request( 'POST', '/press-this/v1/save' );
+		$request->set_param( 'post_id', $this->test_post_id );
+		$request->set_param( 'title', 'Taxonomy Post' );
+		$request->set_param( 'content', '<p>Content</p>' );
+		$request->set_param( 'tax_input', array( 'pt-genre-default' => array() ) );
+
+		press_this_rest_save_post( $request );
+
+		$assigned = wp_get_post_terms( $this->test_post_id, 'pt-genre-default', array( 'fields' => 'ids' ) );
+		$this->assertEmpty( $assigned );
+
+		unregister_taxonomy( 'pt-genre-default' );
 	}
 
 	/**
