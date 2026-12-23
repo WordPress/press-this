@@ -183,8 +183,139 @@ export function parseHtmlMetadata( html, baseUrl ) {
 		image: getMainImage( meta, jsonLd ),
 		images,
 		embeds,
+		audio: extractAudio( doc, meta, baseUrl ),
 		canonical: getCanonical( doc, meta ),
+		type: meta[ 'og:type' ] || '',
+		author: getAuthor( meta, jsonLd ),
+		published: getPublished( meta, jsonLd ),
+		modified: getModified( meta, jsonLd ),
+		tags: getTags( meta ),
 	};
+}
+
+/**
+ * Extract audio URLs from og:audio meta tags and audio elements.
+ *
+ * @param {Document} doc     Parsed HTML document.
+ * @param {Object}   meta    Meta tags.
+ * @param {string}   baseUrl Base URL for resolving relative URLs.
+ * @return {Array} Array of audio URLs.
+ */
+function extractAudio( doc, meta, baseUrl ) {
+	const audio = [];
+	const seen = new Set();
+	const addAudio = ( url ) => {
+		if ( url ) {
+			const resolved = resolveUrl( url, baseUrl );
+			if ( resolved && ! seen.has( resolved ) ) {
+				seen.add( resolved );
+				audio.push( resolved );
+			}
+		}
+	};
+
+	[ 'og:audio', 'og:audio:url', 'og:audio:secure_url' ].forEach( ( key ) => {
+		const value = meta[ key ];
+		if ( Array.isArray( value ) ) {
+			value.forEach( ( url ) => addAudio( url ) );
+		} else {
+			addAudio( value );
+		}
+	} );
+
+	doc.querySelectorAll( 'audio source[src], audio[src]' ).forEach( ( el ) => {
+		addAudio( el.getAttribute( 'src' ) );
+	} );
+
+	return audio;
+}
+
+/**
+ * Get the author with fallbacks.
+ *
+ * @param {Object} meta   Meta tags.
+ * @param {Object} jsonLd JSON-LD data.
+ * @return {string} Author name.
+ */
+function getAuthor( meta, jsonLd ) {
+	return (
+		meta[ 'article:author' ] ||
+		meta[ 'book:author' ] ||
+		meta[ 'music:musician' ] ||
+		meta[ 'dc.creator' ] ||
+		meta[ 'dcterms.creator' ] ||
+		meta.citation_author ||
+		meta[ 'parsely-author' ] ||
+		meta.author ||
+		jsonLd.author ||
+		''
+	);
+}
+
+/**
+ * Get the published date with fallbacks.
+ *
+ * @param {Object} meta   Meta tags.
+ * @param {Object} jsonLd JSON-LD data.
+ * @return {string} Published date.
+ */
+function getPublished( meta, jsonLd ) {
+	return (
+		meta[ 'article:published_time' ] ||
+		meta[ 'dc.date' ] ||
+		meta[ 'dcterms.issued' ] ||
+		meta[ 'dcterms.created' ] ||
+		meta.citation_date ||
+		meta[ 'parsely-pub-date' ] ||
+		jsonLd.datePublished ||
+		''
+	);
+}
+
+/**
+ * Get the modified date with fallbacks.
+ *
+ * @param {Object} meta   Meta tags.
+ * @param {Object} jsonLd JSON-LD data.
+ * @return {string} Modified date.
+ */
+function getModified( meta, jsonLd ) {
+	return meta[ 'article:modified_time' ] || jsonLd.dateModified || '';
+}
+
+/**
+ * Get tags from article:tag, keywords, or Parse.ly tags.
+ *
+ * @param {Object} meta Meta tags.
+ * @return {Array} Tag strings.
+ */
+function getTags( meta ) {
+	const tags = [];
+	const seen = new Set();
+	const addTags = ( value ) => {
+		if ( ! value ) {
+			return;
+		}
+		value.split( ',' ).forEach( ( part ) => {
+			const tag = part.trim();
+			if ( tag && ! seen.has( tag ) ) {
+				seen.add( tag );
+				tags.push( tag );
+			}
+		} );
+	};
+
+	const tagValues = ( value ) => {
+		if ( Array.isArray( value ) ) {
+			return value;
+		}
+		return value ? [ value ] : [];
+	};
+	tagValues( meta[ 'article:tag' ] ).forEach( addTags );
+	addTags( meta.keywords );
+	addTags( meta[ 'parsely-tags' ] );
+
+	return tags;
 }
 
 /**
@@ -202,12 +333,32 @@ function extractMetaTags( doc ) {
 			tag.getAttribute( 'property' ) || tag.getAttribute( 'name' );
 		const content = tag.getAttribute( 'content' );
 		if ( key && content ) {
-			meta[ key.toLowerCase() ] = content;
+			const lowerKey = key.toLowerCase();
+			// Repeatable fields keep every value; scalar fields keep the first.
+			if ( REPEATABLE_META_KEYS.has( lowerKey ) ) {
+				if ( ! Array.isArray( meta[ lowerKey ] ) ) {
+					meta[ lowerKey ] = [];
+				}
+				meta[ lowerKey ].push( content );
+			} else if ( typeof meta[ lowerKey ] === 'undefined' ) {
+				meta[ lowerKey ] = content;
+			}
 		}
 	} );
 
 	return meta;
 }
+
+const REPEATABLE_META_KEYS = new Set( [
+	'article:tag',
+	'og:audio',
+	'og:audio:url',
+	'og:audio:secure_url',
+	'og:image',
+	'og:image:secure_url',
+	'twitter:image',
+	'twitter:image:src',
+] );
 
 /**
  * Extract JSON-LD structured data.
@@ -263,6 +414,27 @@ function extractJsonLd( doc ) {
 								? item.mainEntityOfPage
 								: item.mainEntityOfPage[ '@id' ];
 					}
+					if ( item.datePublished ) {
+						result.datePublished = item.datePublished;
+					}
+					if ( item.dateModified ) {
+						result.dateModified = item.dateModified;
+					}
+					if ( item.author ) {
+						if ( typeof item.author === 'string' ) {
+							result.author = item.author;
+						} else if (
+							Array.isArray( item.author ) &&
+							item.author[ 0 ]
+						) {
+							result.author =
+								typeof item.author[ 0 ] === 'string'
+									? item.author[ 0 ]
+									: item.author[ 0 ].name;
+						} else if ( item.author.name ) {
+							result.author = item.author.name;
+						}
+					}
 				}
 			} );
 		} catch {
@@ -314,6 +486,19 @@ function extractEmbeds( doc, baseUrl ) {
 	iframes.forEach( ( iframe ) => {
 		const src = iframe.getAttribute( 'src' );
 		const normalized = normalizeEmbedUrl( src );
+		if ( normalized && ! seen.has( normalized ) ) {
+			seen.add( normalized );
+			embeds.push( normalized );
+		}
+	} );
+
+	// Check og:video meta tags.
+	doc.querySelectorAll(
+		'meta[property="og:video"], meta[property="og:video:url"], meta[property="og:video:secure_url"]'
+	).forEach( ( tag ) => {
+		const src = tag.getAttribute( 'content' );
+		const resolved = resolveUrl( src, baseUrl );
+		const normalized = normalizeEmbedUrl( resolved ) || resolved;
 		if ( normalized && ! seen.has( normalized ) ) {
 			seen.add( normalized );
 			embeds.push( normalized );
@@ -533,11 +718,13 @@ function getSiteName( meta ) {
  * @return {string} Main image URL.
  */
 function getMainImage( meta, jsonLd ) {
+	const firstValue = ( value ) =>
+		Array.isArray( value ) ? value[ 0 ] : value;
 	return (
-		meta[ 'og:image' ] ||
-		meta[ 'og:image:secure_url' ] ||
-		meta[ 'twitter:image' ] ||
-		meta[ 'twitter:image:src' ] ||
+		firstValue( meta[ 'og:image' ] ) ||
+		firstValue( meta[ 'og:image:secure_url' ] ) ||
+		firstValue( meta[ 'twitter:image' ] ) ||
+		firstValue( meta[ 'twitter:image:src' ] ) ||
 		jsonLd.image ||
 		''
 	);

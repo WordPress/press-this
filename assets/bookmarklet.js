@@ -9,9 +9,9 @@
 	 * 1. Open Press This via GET (sends session cookies)
 	 * 2. Send scraped data via postMessage (after popup loads)
 	 *
-	 * @version 11
+	 * @version 12
 	 */
-	var PT_VERSION = 11,
+	var PT_VERSION = 12,
 		encURI = window.encodeURIComponent,
 		head = document.getElementsByTagName( 'head' )[0],
 		target = '_press_this_app',
@@ -161,6 +161,25 @@
 			if ( item.description ) {
 				add( '_jsonld[description]', item.description );
 			}
+			if ( item.datePublished ) {
+				add( '_jsonld[datePublished]', item.datePublished );
+			}
+			if ( item.dateModified ) {
+				add( '_jsonld[dateModified]', item.dateModified );
+			}
+			if ( item.author ) {
+				var authorName = '';
+				if ( typeof item.author === 'string' ) {
+					authorName = item.author;
+				} else if ( Array.isArray( item.author ) && item.author[ 0 ] ) {
+					authorName = typeof item.author[ 0 ] === 'string' ? item.author[ 0 ] : item.author[ 0 ].name;
+				} else if ( item.author.name ) {
+					authorName = item.author.name;
+				}
+				if ( authorName ) {
+					add( '_jsonld[author]', authorName );
+				}
+			}
 		}
 
 		// Extract image from structured data.
@@ -204,6 +223,11 @@
 				// Enhanced: Extract Open Graph video metadata for embeds.
 				if ( q_prop === 'og:video' || q_prop === 'og:video:url' || q_prop === 'og:video:secure_url' ) {
 					add( '_og_video[]', q_cont );
+				}
+
+				// Extract Open Graph audio metadata.
+				if ( q_prop === 'og:audio' || q_prop === 'og:audio:url' || q_prop === 'og:audio:secure_url' ) {
+					add( '_og_audio[]', q_cont );
 				}
 			}
 		}
@@ -302,6 +326,22 @@
 		}
 
 		add( '_embeds[]', iframeSrc );
+	}
+
+	// Extract media element sources (video and audio tags).
+	var mediaElements = document.body.querySelectorAll( 'video source[src], video[src], audio source[src], audio[src]' );
+	for ( var q2 = 0; q2 < mediaElements.length && q2 < 50; q2++ ) {
+		var mediaEl = mediaElements[ q2 ];
+		var mediaSrc = mediaEl.getAttribute( 'src' );
+		if ( ! mediaSrc ) {
+			continue;
+		}
+		var isAudioEl = mediaEl.tagName === 'AUDIO' || ( mediaEl.parentNode && mediaEl.parentNode.tagName === 'AUDIO' );
+		if ( isAudioEl ) {
+			add( '_og_audio[]', mediaSrc );
+		} else {
+			add( '_embeds[]', mediaSrc );
+		}
 	}
 
 	// Add page title.

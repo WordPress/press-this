@@ -505,6 +505,54 @@ describe( 'parseHtmlMetadata', () => {
 		expect( result.images ).toEqual( [] );
 		expect( result.embeds ).toEqual( [] );
 	} );
+
+	test( 'extracts og:type', () => {
+		const html = '<html><head><meta property="og:type" content="article" /></head><body></body></html>';
+		const result = parseHtmlMetadata( html, baseUrl );
+		expect( result.type ).toBe( 'article' );
+	} );
+
+	test( 'extracts og:audio', () => {
+		const html = '<html><head><meta property="og:audio" content="https://example.com/episode.mp3" /></head><body></body></html>';
+		const result = parseHtmlMetadata( html, baseUrl );
+		expect( result.audio ).toContain( 'https://example.com/episode.mp3' );
+	} );
+
+	test( 'extracts audio element source', () => {
+		const html = '<html><head></head><body><audio src="https://example.com/clip.mp3"></audio></body></html>';
+		const result = parseHtmlMetadata( html, baseUrl );
+		expect( result.audio ).toContain( 'https://example.com/clip.mp3' );
+	} );
+
+	test( 'extracts article author, dates, and tags', () => {
+		const html = '<html><head><meta property="article:author" content="Jane Doe" /><meta property="article:published_time" content="2024-01-15T10:00:00Z" /><meta property="article:modified_time" content="2024-01-16T10:00:00Z" /><meta property="article:tag" content="WordPress" /></head><body></body></html>';
+		const result = parseHtmlMetadata( html, baseUrl );
+		expect( result.author ).toBe( 'Jane Doe' );
+		expect( result.published ).toBe( '2024-01-15T10:00:00Z' );
+		expect( result.modified ).toBe( '2024-01-16T10:00:00Z' );
+		expect( result.tags ).toContain( 'WordPress' );
+	} );
+
+	test( 'extracts tags from keywords meta', () => {
+		const html = '<html><head><meta name="keywords" content="alpha, beta" /></head><body></body></html>';
+		const result = parseHtmlMetadata( html, baseUrl );
+		expect( result.tags ).toContain( 'alpha' );
+		expect( result.tags ).toContain( 'beta' );
+	} );
+
+	test( 'extracts JSON-LD author and dates', () => {
+		const html = '<html><head><script type="application/ld+json">{"@type":"BlogPosting","headline":"Post","author":{"name":"LD Author"},"datePublished":"2024-02-01T08:00:00Z","dateModified":"2024-02-02T08:00:00Z"}</script></head><body></body></html>';
+		const result = parseHtmlMetadata( html, baseUrl );
+		expect( result.author ).toBe( 'LD Author' );
+		expect( result.published ).toBe( '2024-02-01T08:00:00Z' );
+		expect( result.modified ).toBe( '2024-02-02T08:00:00Z' );
+	} );
+
+	test( 'extracts og:video as embed', () => {
+		const html = '<html><head><meta property="og:video" content="https://www.youtube.com/embed/abc123" /></head><body></body></html>';
+		const result = parseHtmlMetadata( html, baseUrl );
+		expect( result.embeds ).toContain( 'https://www.youtube.com/watch?v=abc123' );
+	} );
 } );
 
 describe( 'buildSuggestedContent', () => {

@@ -357,7 +357,7 @@ export default function Header( {
 							buildSuggestedContentFromMetadata( {
 								title: data.title || '',
 								description: data.description || '',
-								siteName: '',
+								siteName: data.site_name || '',
 								canonical: data.canonical || scanUrl,
 								url: data.final_url || scanUrl,
 							} );
