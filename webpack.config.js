@@ -33,6 +33,10 @@ module.exports = {
 	...defaultConfig,
 	entry: {
 		'press-this-editor': path.resolve( __dirname, 'src/index.js' ),
+		'press-this-linked-content': path.resolve(
+			__dirname,
+			'src/linked-content-editor.js'
+		),
 	},
 	output: {
 		...defaultConfig.output,

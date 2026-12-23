@@ -63,6 +63,9 @@ class Test_Press_This_Assets extends BaseTestCase {
 	public function tear_down() {
 		parent::tear_down();
 		remove_all_filters( 'press_this_allowed_blocks' );
+		remove_all_filters( 'press_this_enable_url_proxy' );
+		remove_all_filters( 'press_this_linked_content_enabled' );
+		wp_deregister_script( 'press-this-linked-content' );
 	}
 
 	/**
@@ -266,5 +269,102 @@ class Test_Press_This_Assets extends BaseTestCase {
 		rmdir( $temp_dir . 'build/' );
 		unlink( $fake_file );
 		rmdir( $temp_dir );
+	}
+
+	/**
+	 * Test linked content is unavailable without edit_posts capability.
+	 */
+	public function test_linked_content_unavailable_for_subscriber() {
+		$subscriber_id = wp_insert_user(
+			array(
+				'user_login' => 'assets_sub_' . wp_generate_password( 6, false ),
+				'user_pass'  => wp_generate_password(),
+				'user_email' => 'assets_sub_' . wp_generate_password( 6, false ) . '@example.com',
+				'role'       => 'subscriber',
+			)
+		);
+		wp_set_current_user( $subscriber_id );
+		add_filter( 'press_this_enable_url_proxy', '__return_true' );
+
+		$this->assertFalse( $this->assets->is_linked_content_available() );
+		$this->assertFalse( $this->assets->enqueue_linked_content_assets() );
+	}
+
+	/**
+	 * Test linked content is unavailable when the URL proxy is disabled.
+	 */
+	public function test_linked_content_unavailable_without_proxy() {
+		wp_set_current_user( $this->editor_user_id );
+
+		$this->assertFalse( $this->assets->is_linked_content_available() );
+		$this->assertFalse( $this->assets->enqueue_linked_content_assets() );
+		$this->assertFalse( wp_script_is( 'press-this-linked-content', 'enqueued' ) );
+	}
+
+	/**
+	 * Test linked content can be disabled via the enabled filter.
+	 */
+	public function test_linked_content_respects_enabled_filter() {
+		wp_set_current_user( $this->editor_user_id );
+		add_filter( 'press_this_enable_url_proxy', '__return_true' );
+		add_filter( 'press_this_linked_content_enabled', '__return_false' );
+
+		$this->assertFalse( $this->assets->is_linked_content_available() );
+		$this->assertFalse( $this->assets->enqueue_linked_content_assets() );
+	}
+
+	/**
+	 * Test enqueue registers the linked content script when available.
+	 */
+	public function test_enqueue_linked_content_assets_registers_script() {
+		wp_set_current_user( $this->editor_user_id );
+		add_filter( 'press_this_enable_url_proxy', '__return_true' );
+
+		$this->assertTrue( $this->assets_enqueue_linked_content_with_asset_file() );
+	}
+
+	/**
+	 * Helper: build a temp plugin dir with a linked-content asset file and enqueue.
+	 *
+	 * @return bool True if the script was enqueued.
+	 */
+	private function assets_enqueue_linked_content_with_asset_file() {
+		$temp_dir = sys_get_temp_dir() . '/press-this-linked-test-' . wp_generate_password( 6, false ) . '/';
+		mkdir( $temp_dir );
+		mkdir( $temp_dir . 'build/' );
+
+		$fake_file = $temp_dir . 'plugin.php';
+		file_put_contents( $fake_file, '<?php // fake' );
+
+		$asset_content = "<?php return array( 'dependencies' => array( 'wp-blocks', 'wp-element', './linked.css' ), 'version' => 'linked123' );";
+		file_put_contents( $temp_dir . 'build/press-this-linked-content.asset.php', $asset_content );
+
+		$temp_assets = new Press_This_Assets( $fake_file );
+		$enqueued    = $temp_assets->enqueue_linked_content_assets();
+
+		$registered = wp_script_is( 'press-this-linked-content', 'registered' );
+		$is_enqueued = wp_script_is( 'press-this-linked-content', 'enqueued' );
+
+		if ( $registered ) {
+			global $wp_scripts;
+			$script = $wp_scripts->registered['press-this-linked-content'];
+			$this->assertNotContains( './linked.css', $script->deps );
+			$this->assertContains( 'wp-blocks', $script->deps );
+			$this->assertSame( 'linked123', $script->ver );
+
+			$data = $wp_scripts->get_data( 'press-this-linked-content', 'data' );
+			$this->assertStringContainsString( 'pressThisLinkedContentSettings', (string) $data );
+			$this->assertStringContainsString( 'restUrl', (string) $data );
+			$this->assertStringContainsString( 'restNonce', (string) $data );
+		}
+
+		wp_deregister_script( 'press-this-linked-content' );
+
+		unlink( $temp_dir . 'build/press-this-linked-content.asset.php' );
+		rmdir( $temp_dir . 'build/' );
+		unlink( $fake_file );
+		rmdir( $temp_dir );
+
+		return $enqueued && $is_enqueued;
 	}
 }

@@ -95,6 +95,9 @@ add_filter( 'pre_http_request', 'press_this_validate_http_request_ip', 10, 3 );
 // Register Tools page integration.
 add_action( 'tool_box', 'press_this_tool_box' );
 
+// Register the Linked Content block in the post editor.
+add_action( 'enqueue_block_editor_assets', 'press_this_enqueue_linked_content_assets' );
+
 // Load text domain for translations.
 add_action( 'init', 'press_this_load_textdomain' );
 
@@ -102,6 +105,22 @@ add_action( 'init', 'press_this_load_textdomain' );
 if ( defined( 'WP_CLI' ) && WP_CLI ) {
 	require_once __DIR__ . '/includes/class-press-this-cli-commands.php';
 	WP_CLI::add_command( 'press-this', 'Press_This_CLI_Commands' );
+}
+
+/**
+ * Enqueue the Linked Content block script in the post editor.
+ *
+ * The script is only loaded when the current user can edit posts and
+ * the URL proxy feature is enabled, since the block fetches metadata
+ * through the scrape endpoint.
+ *
+ * @since next
+ */
+function press_this_enqueue_linked_content_assets() {
+	require_once __DIR__ . '/includes/class-press-this-assets.php';
+
+	$assets = new Press_This_Assets( __FILE__ );
+	$assets->enqueue_linked_content_assets();
 }
 
 /**
