@@ -489,7 +489,8 @@ function press_this_sanitize_save_tax_input( $tax_input, $post_type ) {
 			$terms = array( $terms );
 		}
 
-		$terms = array_filter( $terms, 'is_scalar' );
+		$submitted_nonempty = ! empty( $terms );
+		$terms              = array_filter( $terms, 'is_scalar' );
 
 		if ( $tax_object->hierarchical ) {
 			$validated[ $taxonomy ] = array_values( array_filter( array_map( 'absint', $terms ) ) );
@@ -509,7 +510,7 @@ function press_this_sanitize_save_tax_input( $tax_input, $post_type ) {
 		// A submitted list that held only invalid values is not a request
 		// to clear. Only an explicitly empty submitted list clears, so drop
 		// taxonomies whose submitted values all sanitized away.
-		if ( empty( $validated[ $taxonomy ] ) && ! empty( $terms ) ) {
+		if ( empty( $validated[ $taxonomy ] ) && $submitted_nonempty ) {
 			unset( $validated[ $taxonomy ] );
 		}
 	}
